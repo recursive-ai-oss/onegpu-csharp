@@ -3,6 +3,9 @@ import { dotnet } from './_framework/dotnet.js';
 import * as gpu from './_content/RecursiveAI.OneGpu.WebGpu/onegpu.js';
 
 const log = document.getElementById('log');
+// Hooks of the GPU-process crash test (tools/web/gpu-crash.mjs): the page says when its test is waiting, and whether a driver script is attached.
+window.__crashEnabled = () => new URLSearchParams(location.search).has('crash');
+window.__lossTestReady = () => { window.__lossReady = true; };
 try {
   const filter = new URLSearchParams(location.search).get('filter') || '';
   const runtime = await dotnet.withDiagnosticTracing(false).create();

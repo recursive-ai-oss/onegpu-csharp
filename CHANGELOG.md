@@ -2,6 +2,22 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-11-30
+
+### Added
+
+- Device loss is reported instead of waited on forever. `GpuDevice.IsLost`, `GpuDevice.LostError` and the `GpuDevice.Lost` event (raised
+  once, on the thread that found the loss; late subscribers are called at once), `GpuDeviceLostEventArgs`, `GpuDeviceLostReason` and
+  `GpuDeviceLostException.Reason`. After a loss every call that needs the GPU throws `GpuDeviceLostException` at once, and `Dispose` never
+  waits for the GPU.
+- Vulkan: every wait for submitted work (`Submit` throttle, `WaitIdle`, reads, asynchronous readback, `Dispose`) is a loop of bounded timeline
+  waits. The device is lost on `VK_ERROR_DEVICE_LOST` from any call, or when no submission finishes for `GpuDeviceOptions.LostTimeout`
+  (default 10 s; `ONEGPU_DEVICE_LOST_TIMEOUT`; `Timeout.InfiniteTimeSpan` for the old unbounded wait).
+- WebGPU: `GPUDevice.lost` raises the event (`Destroyed` or `Reported`); reads aborted by a loss throw `GpuDeviceLostException`.
+- Metal: command buffers that fail with `deviceRemoved` or `accessRevoked` lose the device.
+- `GpuDevice.SimulateLoss()` marks a device lost through the same path as a real loss, for testing how an application handles it.
+- `docs/compute.md`: Device loss, with every wait per backend.
+
 ## [1.0.0] - 2026-11-12
 
 First stable release. Everything below is new in 1.0; the public API of every package is recorded in its `PublicAPI.Shipped.txt`, and

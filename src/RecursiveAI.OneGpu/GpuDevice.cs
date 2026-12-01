@@ -373,7 +373,10 @@ public sealed class GpuCommandFailedException : GpuException
     public long PlatformCode { get; }
 }
 
-/// <summary>The device was lost (driver reset, GPU removed). The device and everything created from it must be disposed; make a new device to continue.</summary>
+/// <summary>
+/// The device was lost (driver reset, GPU removed, no progress, or a simulated loss). The device and everything created from it must be
+/// disposed; make a new device to continue. See <see cref="GpuDevice.Lost"/>.
+/// </summary>
 public sealed class GpuDeviceLostException : GpuException
 {
     /// <summary>Creates the exception.</summary>
@@ -391,6 +394,20 @@ public sealed class GpuDeviceLostException : GpuException
         Operation = operation;
     }
 
+    /// <summary>Creates the exception with the API call that observed the loss and why the device was lost.</summary>
+    /// <param name="message">What failed.</param>
+    /// <param name="operation">The API call that reported the loss, such as <c>vkQueueSubmit2</c>; null when unknown.</param>
+    /// <param name="reason">Why the device was lost.</param>
+    public GpuDeviceLostException(string message, string? operation, GpuDeviceLostReason reason)
+        : base(message)
+    {
+        Operation = operation;
+        Reason = reason;
+    }
+
     /// <summary>The API call that reported the loss; null when unknown.</summary>
     public string? Operation { get; }
+
+    /// <summary>Why the device was lost. <see cref="GpuDeviceLostReason.Unknown"/> for exceptions made without a reason.</summary>
+    public GpuDeviceLostReason Reason { get; }
 }

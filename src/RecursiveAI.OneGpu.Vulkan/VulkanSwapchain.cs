@@ -136,6 +136,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
 
     public override void Resize(uint width, uint height)
     {
+        _dev.ThrowIfLost();
         if (width != _requestedWidth || height != _requestedHeight)
         {
             _requestedWidth = width;
@@ -358,6 +359,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
 
     public override AcquireStatus TryAcquire(out GpuTexture backbuffer)
     {
+        _dev.ThrowIfLost();
         if (_acquired)
         {
             throw new InvalidOperationException("the previous backbuffer was not presented");
@@ -382,7 +384,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
             _acquireIndex = (_acquireIndex + 1) % AcquireRing;
             uint index;
             var timeoutNs = (ulong)Math.Clamp(AcquireTimeout.TotalMilliseconds * 1_000_000.0, 0.0, 60_000_000_000.0);
-            var r = _dev.Fns.vkAcquireNextImageKHR(_dev.Handle, _swapchain, timeoutNs, _acquire[_acquireIndex], default, &index);
+            var r = _dev.Inject(_dev.Fns.vkAcquireNextImageKHR(_dev.Handle, _swapchain, timeoutNs, _acquire[_acquireIndex], default, &index), "vkAcquireNextImageKHR");
             if (r is VkResult.Timeout or VkResult.NotReady)
             {
                 // Vulkan 1.3 section 33.10: no image was available in time. Nothing was acquired, so the semaphore stays unsignalled and
@@ -423,6 +425,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
 
     public override void Present()
     {
+        _dev.ThrowIfLost();
         if (!_acquired)
         {
             throw new InvalidOperationException("no backbuffer is acquired; call TryAcquire first");
@@ -438,7 +441,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
         var index = _imageIndex;
         var pi = new VkPresentInfoKHR { waitSemaphoreCount = 1, pWaitSemaphores = &wait, swapchainCount = 1, pSwapchains = &sc, pImageIndices = &index };
         var queue = _dev.Queue;
-        var r = _dev.Fns.vkQueuePresentKHR(queue, &pi);
+        var r = _dev.Inject(_dev.Fns.vkQueuePresentKHR(queue, &pi), "vkQueuePresentKHR");
         _acquired = false;
         if (r == VkResult.ErrorOutOfDate || (r == VkResult.Suboptimal && !_compositorRotates))
         {
@@ -477,9 +480,16 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
             return;
         }
 
-        if (_images.Length > 0 || _swapchain.Value != 0)
+        // Destroying after a loss never waits: the GPU is not coming back and the objects can be destroyed anyway.
+        if ((_images.Length > 0 || _swapchain.Value != 0) && !_dev.IsLost)
         {
-            _dev.WaitIdle();
+            try
+            {
+                _dev.WaitIdle();
+            }
+            catch (GpuDeviceLostException)
+            {
+            }
         }
 
         DestroyImages(waitIdle: false);

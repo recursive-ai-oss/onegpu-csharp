@@ -473,6 +473,29 @@ public sealed class GpuDeviceOptions
 
     /// <summary>Application name reported to the driver.</summary>
     public string ApplicationName { get; init; } = "onegpu";
+
+    /// <summary>
+    /// How long a wait for the GPU may see no submission finish before the device counts as lost
+    /// (<see cref="GpuDeviceLostReason.NoProgress"/>). The time runs from the start of the wait and restarts whenever a submission completes,
+    /// so a long queue of short submissions never trips it. Null uses the environment variable ONEGPU_DEVICE_LOST_TIMEOUT (seconds; <c>0</c>
+    /// or <c>inf</c> for no limit), else 10 seconds. <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> waits without a limit, so a hung GPU
+    /// that the driver never reports hangs the caller. Other values must be positive. Applies to the Vulkan backend; Metal and the browser
+    /// report losses the platform raises and have no progress timer.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">(on set) The value is zero or negative and not <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>.</exception>
+    public TimeSpan? LostTimeout
+    {
+        get;
+        init
+        {
+            if (value is { } v && v != System.Threading.Timeout.InfiniteTimeSpan && v <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), "LostTimeout must be positive or Timeout.InfiniteTimeSpan");
+            }
+
+            field = value;
+        }
+    }
 }
 
 /// <summary>Where a group of passes writes its GPU start and end times: pass <c>k</c> of the group uses queries <c>First + 2k</c> and <c>First + 2k + 1</c>.</summary>

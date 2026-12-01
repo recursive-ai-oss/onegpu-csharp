@@ -1,1 +1,18 @@
 #nullable enable
+RecursiveAI.OneGpu.GpuDevice.IsLost.get -> bool
+RecursiveAI.OneGpu.GpuDevice.LostError.get -> RecursiveAI.OneGpu.GpuDeviceLostException?
+RecursiveAI.OneGpu.GpuDevice.Lost -> System.EventHandler<RecursiveAI.OneGpu.GpuDeviceLostEventArgs!>?
+RecursiveAI.OneGpu.GpuDevice.SimulateLoss() -> void
+RecursiveAI.OneGpu.GpuDeviceLostEventArgs
+RecursiveAI.OneGpu.GpuDeviceLostEventArgs.Error.get -> RecursiveAI.OneGpu.GpuDeviceLostException!
+RecursiveAI.OneGpu.GpuDeviceLostEventArgs.GpuDeviceLostEventArgs(RecursiveAI.OneGpu.GpuDeviceLostException! error) -> void
+RecursiveAI.OneGpu.GpuDeviceLostException.GpuDeviceLostException(string! message, string? operation, RecursiveAI.OneGpu.GpuDeviceLostReason reason) -> void
+RecursiveAI.OneGpu.GpuDeviceLostException.Reason.get -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Destroyed = 3 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.NoProgress = 2 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Reported = 1 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Simulated = 4 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Unknown = 0 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceOptions.LostTimeout.get -> System.TimeSpan?
+RecursiveAI.OneGpu.GpuDeviceOptions.LostTimeout.init -> void

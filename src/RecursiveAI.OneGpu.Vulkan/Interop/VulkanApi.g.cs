@@ -4248,6 +4248,16 @@ internal unsafe struct VkSemaphoreTypeCreateInfo
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkSemaphoreSignalInfo
+{
+    public VkStructureType sType;
+    public void* pNext;
+    public VkSemaphore semaphore;
+    public ulong value;
+    public VkSemaphoreSignalInfo() { sType = VkStructureType.SemaphoreSignalInfo; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VkSemaphoreWaitInfo
 {
     public VkStructureType sType;
@@ -4601,6 +4611,7 @@ internal sealed unsafe class VkDeviceFns
     public delegate* unmanaged<VkDevice, VkQueryPool, uint, uint, void> vkResetQueryPool;
     public delegate* unmanaged<VkDevice, VkDeviceMemory, void> vkUnmapMemory;
     public delegate* unmanaged<VkDevice, uint, VkWriteDescriptorSet*, uint, VkCopyDescriptorSet*, void> vkUpdateDescriptorSets;
+    public delegate* unmanaged<VkDevice, VkSemaphoreSignalInfo*, VkResult> vkSignalSemaphore;
     public delegate* unmanaged<VkDevice, VkSemaphoreWaitInfo*, ulong, VkResult> vkWaitSemaphores;
     public void Load(nint handle, delegate* unmanaged<nint, byte*, nint> get)
     {
@@ -4685,6 +4696,7 @@ internal sealed unsafe class VkDeviceFns
         vkResetQueryPool = (delegate* unmanaged<VkDevice, VkQueryPool, uint, uint, void>)get(handle, "vkResetQueryPool\0"u8.GetPointer());
         vkUnmapMemory = (delegate* unmanaged<VkDevice, VkDeviceMemory, void>)get(handle, "vkUnmapMemory\0"u8.GetPointer());
         vkUpdateDescriptorSets = (delegate* unmanaged<VkDevice, uint, VkWriteDescriptorSet*, uint, VkCopyDescriptorSet*, void>)get(handle, "vkUpdateDescriptorSets\0"u8.GetPointer());
+        vkSignalSemaphore = (delegate* unmanaged<VkDevice, VkSemaphoreSignalInfo*, VkResult>)get(handle, "vkSignalSemaphore\0"u8.GetPointer());
         vkWaitSemaphores = (delegate* unmanaged<VkDevice, VkSemaphoreWaitInfo*, ulong, VkResult>)get(handle, "vkWaitSemaphores\0"u8.GetPointer());
     }
 }

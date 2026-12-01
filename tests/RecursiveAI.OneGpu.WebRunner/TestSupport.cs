@@ -129,8 +129,14 @@ public static partial class Runner
                             await task.ConfigureAwait(true);
                         }
 
-                        await WebGpu.WebGpu.SettleAsync(device).ConfigureAwait(true);
-                        var late = device.TakeValidationMessages();
+
+                        // A test that crashes the browser's GPU process loses this shared device too; there is nothing left to settle.
+                        if (!device.IsLost)
+                        {
+                            await WebGpu.WebGpu.SettleAsync(device).ConfigureAwait(true);
+                        }
+
+                        var late = device.IsLost ? [] : device.TakeValidationMessages();
                         if (late.Length > 0)
                         {
                             error = "WebGPU reported:\n" + string.Join("\n", late);

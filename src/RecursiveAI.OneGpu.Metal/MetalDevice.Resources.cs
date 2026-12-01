@@ -8,6 +8,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuBuffer CreateBuffer(in BufferDesc desc)
     {
+        ThrowIfLost();
         if (desc.Size == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
@@ -31,6 +32,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuTexture CreateTexture(in TextureDesc desc)
     {
+        ThrowIfLost();
         if (desc.Width == 0 || desc.Height == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "texture size must be greater than zero");
@@ -139,6 +141,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuSampler CreateSampler(in SamplerDesc desc)
     {
+        ThrowIfLost();
         using var pool = new Pool();
         var sd = Msg.Obj(Cls.MTLSamplerDescriptor, Sel.@new);
         try
@@ -183,6 +186,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuShader CreateShader(in ShaderSource source)
     {
+        ThrowIfLost();
         if (source.Stage is not (ShaderStage.Vertex or ShaderStage.Pixel or ShaderStage.Compute))
         {
             throw new ArgumentException("a shader has exactly one stage", nameof(source));
@@ -232,6 +236,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuPipelineLayout CreatePipelineLayout(ReadOnlySpan<ResourceBinding> bindings, in PushConstantRange pushConstants)
     {
+        ThrowIfLost();
         if (pushConstants.Size > MaxPushConstantBytes || pushConstants.Size % 4 != 0)
         {
             throw new ArgumentException($"push constants must be a multiple of 4 bytes and at most {MaxPushConstantBytes}", nameof(pushConstants));
@@ -285,6 +290,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuBindGroup CreateBindGroup(GpuPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries)
     {
+        ThrowIfLost();
         var pl = layout as MetalPipelineLayout ?? throw new ArgumentException("layout belongs to another backend", nameof(layout));
         if (setIndex >= pl.Sets.Length)
         {
@@ -428,6 +434,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuGraphicsPipeline CreateGraphicsPipeline(GraphicsPipelineDesc desc)
     {
+        ThrowIfLost();
         var layout = desc.Layout as MetalPipelineLayout ?? throw new ArgumentException("layout belongs to another backend", nameof(desc));
         var vs = desc.Vertex as MetalShader ?? throw new ArgumentException("shader belongs to another backend", nameof(desc));
         if (vs.Stage != ShaderStage.Vertex)
@@ -559,6 +566,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuComputePipeline CreateComputePipeline(ComputePipelineDesc desc)
     {
+        ThrowIfLost();
         CheckSubgroupRequirements(desc);
         var layout = desc.Layout as MetalPipelineLayout ?? throw new ArgumentException("layout belongs to another backend", nameof(desc));
         var cs = desc.Compute as MetalShader ?? throw new ArgumentException("shader belongs to another backend", nameof(desc));
@@ -586,6 +594,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuSwapchain CreateSwapchain(in SurfaceSource surface, in SwapchainDesc desc)
     {
+        ThrowIfLost();
         if (surface.Kind != SurfaceKind.Metal)
         {
             throw new GpuUnsupportedException($"the Metal backend presents to a CAMetalLayer (SurfaceSource.MetalLayer), not {surface.Kind}");

@@ -11,11 +11,20 @@ public static class WebGpu
     public static bool IsAvailable => OperatingSystem.IsBrowser();
 
     /// <summary>Runs everything recorded so far and waits until the GPU has finished it, so errors it caused have been reported.</summary>
+    /// <exception cref="GpuDeviceLostException">The device is lost, before or during the wait.</exception>
     public static async Task SettleAsync(GpuDevice device)
     {
         ArgumentNullException.ThrowIfNull(device);
         device.WaitIdle();
-        await Js.WhenIdle(device is WebGpuDevice web ? web.Context : 0).ConfigureAwait(true);
+        try
+        {
+            await Js.WhenIdle(device is WebGpuDevice web ? web.Context : 0).ConfigureAwait(true);
+        }
+        catch (System.Runtime.InteropServices.JavaScript.JSException) when (device.IsLost)
+        {
+            throw device.LostError!;
+        }
+
         await Task.Delay(5).ConfigureAwait(true);
     }
 

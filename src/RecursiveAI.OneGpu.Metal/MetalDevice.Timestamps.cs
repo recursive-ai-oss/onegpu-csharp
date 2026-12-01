@@ -70,6 +70,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override GpuTimestampSet CreateTimestampSet(uint count)
     {
+        ThrowIfLost();
         ThrowIfDisposed();
         if (!_caps.Timestamps)
         {
@@ -107,6 +108,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override bool TryReadTimestamps(GpuTimestampSet timestamps, uint first, Span<ulong> nanoseconds)
     {
+        ThrowIfLost();
         ThrowIfDisposed();
         var set = timestamps as MetalTimestampSet ?? throw new ArgumentException("timestamp set belongs to another backend", nameof(timestamps));
         if ((ulong)first + (ulong)nanoseconds.Length > set.Count)

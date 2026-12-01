@@ -127,13 +127,20 @@ internal sealed class ReadbackWaiter : IDisposable
         }
     }
 
-    /// <summary>Finishes the queued operations and stops the thread. The device must be idle first, or this waits for the GPU.</summary>
+    /// <summary>
+    /// Finishes the queued operations and stops the thread. The device must be idle or lost first, or this waits for the GPU. It may be
+    /// called from the waiter thread itself (a <see cref="GpuDevice.Lost"/> handler that disposes the device runs there), in which case the
+    /// thread is left to end on its own, and it gives a thread that does not stop within a few seconds up rather than block the caller.
+    /// </summary>
     public void Dispose()
     {
         _stop = true;
         _signal.Release();
-        _thread?.Join();
-        _signal.Dispose();
+        var thread = _thread;
+        if (thread is not null && thread != Thread.CurrentThread)
+        {
+            thread.Join(TimeSpan.FromSeconds(5));
+        }
     }
 }
 

@@ -6,6 +6,32 @@ namespace RecursiveAI.OneGpu.Vulkan.Tests;
 /// <summary>Checks that only exist on the Metal backend: presenting to a layer, and that API validation really is on.</summary>
 public sealed class MetalTests
 {
+    /// <summary>
+    /// MTLCommandBufferError values (Apple's Metal documentation): deviceRemoved (11) and accessRevoked (4) mean the device is unusable; the rest
+    /// fail one command buffer. A device cannot be made to produce these on demand, so the mapping is checked on its own.
+    /// </summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(4, true)]
+    [InlineData(7, false)]
+    [InlineData(8, false)]
+    [InlineData(9, false)]
+    [InlineData(11, true)]
+    [InlineData(12, false)]
+    public void OnlyDeviceRemovedAndAccessRevokedLoseTheDevice(int code, bool lost)
+    {
+        var failure = new GpuCommandFailedException("a command buffer failed", GpuCommandFailure.Unknown, code);
+        Assert.Equal(lost, MetalDevice.IsDeviceLoss(failure));
+        if (lost)
+        {
+            var error = MetalDevice.ToLost(failure);
+            Assert.Equal(GpuDeviceLostReason.Reported, error.Reason);
+            Assert.Contains("a command buffer failed", error.Message);
+        }
+    }
+
     [Fact]
     public void PresentsToALayerWithoutAWindow()
     {

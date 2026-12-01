@@ -85,7 +85,13 @@ export async function init(requestJson) {
   queue = device.queue;
   const own = messages;
   device.addEventListener('uncapturederror', e => { if (own.length < 200) own.push('uncaptured error: ' + e.error.message); });
-  device.lost.then(i => { ctx.lost = i.reason + ': ' + i.message; });
+  // GPUDevice.lost resolves once, when the device is destroyed or the browser loses it; the C# side registers a callback with onLost.
+  ctx.lostPromise = device.lost;
+  device.lost.then(i => {
+    ctx.lost = i.reason + ': ' + i.message;
+    ctx.lostInfo = { reason: i.reason, message: i.message };
+    if (ctx.lostCallback) ctx.lostCallback(i.reason, i.message);
+  });
   const info = adapter.info || {};
   adapterInfo = {
     ctx: id,
@@ -99,6 +105,34 @@ export async function init(requestJson) {
     limits: Object.fromEntries(limitNames.concat(['minStorageBufferOffsetAlignment']).filter(k => device.limits[k] !== undefined).map(k => [k, device.limits[k]])),
   };
   return JSON.stringify(adapterInfo);
+}
+
+export function onLost(ctx, callback) {
+  const c = contexts[ctx];
+  c.lostCallback = callback;
+  if (c.lostInfo) callback(c.lostInfo.reason, c.lostInfo.message);
+}
+
+// destroy() makes device.lost resolve with reason 'destroyed' and rejects pending mapAsync calls.
+export function destroyDevice(ctx) { enter(ctx); device.destroy(); }
+
+// What a pending wait on the GPU turns into when the device is lost. The browser rejects a pending mapAsync or onSubmittedWorkDone when the
+// device is destroyed, but a promise that never settles would hang the caller, so every wait also races device.lost.
+function lostError(c) { return new Error('onegpu: device lost: ' + c.lostInfo.reason + ': ' + c.lostInfo.message); }
+function orLost(c, promise) {
+  const lost = c.lostPromise.then(() => { throw lostError(c); });
+  lost.catch(() => { });
+  return Promise.race([promise, lost]);
+}
+async function mapOrLost(c, buf) {
+  try {
+    await orLost(c, buf.mapAsync(1));
+  } catch (e) {
+    // A rejection that came with the loss: give device.lost a moment to resolve, so the caller can tell a loss from another failure.
+    if (!c.lostInfo) await Promise.race([c.lostPromise, new Promise(r => setTimeout(r, 1000))]);
+    if (c.lostInfo) throw lostError(c);
+    throw e;
+  }
 }
 
 export function takeMessages(ctx) {
@@ -641,7 +675,7 @@ export async function readTexture(ctx, id, mip, layer, w, h, d, bpt) {
   const e = device.createCommandEncoder();
   e.copyTextureToBuffer({ texture: O[id], mipLevel: mip, origin: m.dim === 2 ? [0, 0, 0] : [0, 0, layer] }, { buffer: buf, bytesPerRow: padded, rowsPerImage: h }, [w, h, d]);
   queue.submit([e.finish()]);
-  await buf.mapAsync(1);
+  await mapOrLost(contexts[ctx], buf);
   const src = new Uint8Array(buf.getMappedRange());
   const out = new Uint8Array(row * h * d);
   for (let r = 0; r < h * d; r++) out.set(src.subarray(r * padded, r * padded + row), r * row);
@@ -661,10 +695,10 @@ export async function readBuffer(ctx, id, offset, size) {
   const e = device.createCommandEncoder();
   e.copyBufferToBuffer(O[id], offset, buf, 0, Math.max(4, padded));
   queue.submit([e.finish()]);
-  await buf.mapAsync(1);
+  await mapOrLost(contexts[ctx], buf);
   const out = new Uint8Array(buf.getMappedRange()).slice(0, size);
   buf.unmap(); buf.destroy();
   return stash(out);
 }
 
-export function whenIdle(ctx) { enter(ctx); return queue.onSubmittedWorkDone(); }
+export function whenIdle(ctx) { enter(ctx); const c = contexts[ctx]; return orLost(c, queue.onSubmittedWorkDone()).catch(e => { if (c.lostInfo) throw lostError(c); throw e; }); }

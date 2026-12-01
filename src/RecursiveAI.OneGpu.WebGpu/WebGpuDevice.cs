@@ -23,6 +23,29 @@ internal sealed class WebGpuDevice : GpuDevice
         _adapter = adapter;
         _caps = caps;
         Context = context;
+
+        // The browser tells us on its main thread when GPUDevice.lost resolves; this is the only place a loss is found without a failing call.
+        Js.OnLost(context, OnBrowserLost);
+    }
+
+    private void OnBrowserLost(string reason, string message)
+    {
+        // WebGPU spec, GPUDeviceLostInfo: reason is "destroyed" (destroy() was called) or "unknown".
+        var destroyed = reason == "destroyed";
+        MarkLost(new GpuDeviceLostException(
+            $"the browser reports the WebGPU device lost ({reason}){(string.IsNullOrEmpty(message) ? "" : ": " + message)}",
+            "GPUDevice.lost",
+            destroyed ? GpuDeviceLostReason.Destroyed : GpuDeviceLostReason.Reported));
+    }
+
+    internal override void OnSimulateLoss()
+    {
+        // Mark first, so the lost promise that destroy() resolves finds the loss already recorded and raises nothing a second time.
+        MarkLost(new GpuDeviceLostException("the device loss was simulated", "SimulateLoss", GpuDeviceLostReason.Simulated));
+        if (!_disposed)
+        {
+            Js.DestroyDevice(Context);
+        }
     }
 
     /// <summary>The script-side context of this device: its WebGPU device, handle table and pass state.</summary>
@@ -60,6 +83,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <summary>Runs everything recorded so far in the browser.</summary>
     internal void Flush()
     {
+        ThrowIfLost();
         if (_stream.Length == 0)
         {
             return;
@@ -82,6 +106,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuBuffer CreateBuffer(in BufferDesc desc)
     {
+        ThrowIfLost();
         if (desc.Size == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
@@ -95,6 +120,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuTexture CreateTexture(in TextureDesc desc)
     {
+        ThrowIfLost();
         Validate.TextureDesc(desc, _caps);
 
         var id = NextId();
@@ -107,6 +133,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuSampler CreateSampler(in SamplerDesc desc)
     {
+        ThrowIfLost();
         var id = NextId();
         _stream.U(Op.CreateSampler).U(id).U((uint)desc.MagFilter).U((uint)desc.MinFilter).U((uint)desc.MipFilter)
             .U((uint)desc.AddressU).U((uint)desc.AddressV).U((uint)desc.AddressW)
@@ -121,6 +148,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuShader CreateShader(in ShaderSource source)
     {
+        ThrowIfLost();
         var (stage, entryPoint) = (source.Stage, source.EntryPoint);
         var wgsl = source.Wgsl;
         var wgslEntryPoint = source.WgslEntryPoint ?? entryPoint;
@@ -143,6 +171,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuPipelineLayout CreatePipelineLayout(ReadOnlySpan<ResourceBinding> bindings, in PushConstantRange pushConstants)
     {
+        ThrowIfLost();
         if (pushConstants.Size > MaxPushConstantBytes || pushConstants.Size % 4 != 0)
         {
             throw new ArgumentException($"push constants are a multiple of 4 bytes, at most {MaxPushConstantBytes}", nameof(pushConstants));
@@ -174,6 +203,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuBindGroup CreateBindGroup(GpuPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries)
     {
+        ThrowIfLost();
         var wl = (WebPipelineLayout)layout;
         var dynamicCount = Validate.BindGroup(wl, setIndex, entries);
         var id = NextId();
@@ -217,6 +247,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuGraphicsPipeline CreateGraphicsPipeline(GraphicsPipelineDesc desc)
     {
+        ThrowIfLost();
         ArgumentNullException.ThrowIfNull(desc);
         var id = NextId();
         _stream.U(Op.CreateGraphicsPipeline).U(id).U(((WebPipelineLayout)desc.Layout).Id).U(((WebShader)desc.Vertex).Id)
@@ -266,6 +297,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuComputePipeline CreateComputePipeline(ComputePipelineDesc desc)
     {
+        ThrowIfLost();
         CheckSubgroupRequirements(desc);
         var id = NextId();
         _stream.U(Op.CreateComputePipeline).U(id).U(((WebPipelineLayout)desc.Layout).Id).U(((WebShader)desc.Compute).Id).Str(desc.Label);
@@ -275,6 +307,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuSwapchain CreateSwapchain(in SurfaceSource surface, in SwapchainDesc desc)
     {
+        ThrowIfLost();
         if (surface.Kind != SurfaceKind.Canvas || string.IsNullOrEmpty(surface.CanvasId))
         {
             throw new GpuUnsupportedException("The WebGPU backend draws to a canvas: use SurfaceSource.Canvas(id).");
@@ -284,7 +317,11 @@ internal sealed class WebGpuDevice : GpuDevice
     }
 
     /// <inheritdoc />
-    public override GpuCommandEncoder BeginCommands() => new WebEncoder(this);
+    public override GpuCommandEncoder BeginCommands()
+    {
+        ThrowIfLost();
+        return new WebEncoder(this);
+    }
 
     /// <inheritdoc />
     public override void Submit(GpuCommandEncoder commands)
@@ -297,6 +334,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override void WriteBuffer(GpuBuffer buffer, ulong offset, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         var wb = (WebBuffer)buffer;
         if ((wb.Usage & BufferUsage.CopyDestination) == 0)
         {
@@ -323,6 +361,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override void WriteTexture(GpuTexture texture, uint mipLevel, uint layer, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         Validate.Subresource(texture, mipLevel, layer);
         var w = Math.Max(texture.Width >> (int)mipLevel, 1u);
         var h = Math.Max(texture.Height >> (int)mipLevel, 1u);
@@ -333,6 +372,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override void WriteTexture(GpuTexture texture, in TextureRegion region, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         Validate.Write(texture, region, data.Length);
 
         _stream.U(Op.WriteTexture).U(((IWebGpuObject)texture).Id).U(region.MipLevel).U(region.Layer).U(region.X).U(region.Y).U(region.Z)
@@ -365,7 +405,7 @@ internal sealed class WebGpuDevice : GpuDevice
         }
 
         Flush();
-        var ticket = await Js.ReadBuffer(Context, ((WebBuffer)buffer).Id, offset, destination.Length).ConfigureAwait(true);
+        var ticket = await ReadOrLost(() => Js.ReadBuffer(Context, ((WebBuffer)buffer).Id, offset, destination.Length)).ConfigureAwait(true);
         Js.TakeRead(ticket, destination.Span[..destination.Length]);
     }
 
@@ -389,8 +429,21 @@ internal sealed class WebGpuDevice : GpuDevice
             throw new ArgumentException($"expected a destination of {need} bytes for mip {mipLevel}, got {destination.Length}", nameof(destination));
         }
 
-        var ticket = await Js.ReadTexture(Context, ((IWebGpuObject)texture).Id, (int)mipLevel, (int)layer, (int)w, (int)h, (int)d, (int)bpt).ConfigureAwait(true);
+        var ticket = await ReadOrLost(() => Js.ReadTexture(Context, ((IWebGpuObject)texture).Id, (int)mipLevel, (int)layer, (int)w, (int)h, (int)d, (int)bpt)).ConfigureAwait(true);
         Js.TakeRead(ticket, destination.Span[..(int)need]);
+    }
+
+    // A read that fails because the device was lost reports the loss; the script waits briefly for GPUDevice.lost before it gives up on that.
+    private async Task<int> ReadOrLost(Func<Task<int>> read)
+    {
+        try
+        {
+            return await read().ConfigureAwait(true);
+        }
+        catch (System.Runtime.InteropServices.JavaScript.JSException) when (IsLost)
+        {
+            throw LostError!;
+        }
     }
 
     /// <inheritdoc />
@@ -399,7 +452,11 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override string[] TakeValidationMessages()
     {
-        Flush();
+        if (!IsLost)
+        {
+            Flush();
+        }
+
         var text = Js.TakeMessages(Context);
         return string.IsNullOrEmpty(text) ? [] : text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
     }
@@ -412,7 +469,17 @@ internal sealed class WebGpuDevice : GpuDevice
             return;
         }
 
-        Flush();
+        if (!IsLost)
+        {
+            try
+            {
+                Flush();
+            }
+            catch (GpuDeviceLostException)
+            {
+            }
+        }
+
         _disposed = true;
     }
 }

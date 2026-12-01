@@ -1,5 +1,6 @@
 // Serves a folder, opens a page in headless Chrome with WebGPU, waits for the page to set window.__result and prints it.
 // A test tool: nothing here ships.
+// A --script gets { send, evalJs, browserSend, sleep, logs }; browserSend talks to the browser target (for example Browser.crashGpuProcess).
 //   node run-page.mjs --root <dir> [--path /index.html?x=1] [--timeout 300] [--out file.json] [--chrome-flags "..."] [--eval "js"] [--screenshot file.png]
 import http from 'node:http';
 import fs from 'node:fs';
@@ -30,7 +31,7 @@ const httpPort = server.address().port;
 
 const chromeFlags = (args['chrome-flags'] || '').split(' ').filter(Boolean);
 const tmp = process.env.TMPDIR || '/tmp';
-let chrome, profile, chromeErr = '';
+let chrome, profile, chromeErr = '', debugPort = 0;
 
 const cleanup = () => { try { process.kill(-chrome.pid, 'SIGKILL'); } catch { try { chrome?.kill('SIGKILL'); } catch { } } try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch { } };
 const done = (code) => { cleanup(); server.close(); process.exit(code); };
@@ -58,8 +59,10 @@ const startChrome = async () => {
       const port = Number(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
       if (!port) continue;
       const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      const url = list.find(t => t.type === 'page')?.webSocketDebuggerUrl;
-      if (url) return url;
+      // Newer Chrome keeps an about:blank tab and opens the page in another one: take the tab that has the page's address.
+      const pages = list.filter(t => t.type === 'page');
+      const url = (pages.find(t => t.url.startsWith(`http://127.0.0.1:${httpPort}`)) ?? (i > 100 ? pages[0] : undefined))?.webSocketDebuggerUrl;
+      if (url) { debugPort = port; return url; }
     } catch { }
   }
   return null;
@@ -89,8 +92,20 @@ let result;
 if (args.script) {
   // A test script drives the page: it gets the CDP send function, a helper to evaluate JavaScript in the page and a sleep.
   const evalJs = async (expression) => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'eval failed'); return r.result?.result?.value; };
+  // Commands for the browser itself (Browser.crashGpuProcess and the like) go over a second connection to the browser target.
+  let browserWs, browserId = 0; const browserPending = new Map();
+  const browserSend = async (method, params = {}) => {
+    if (!browserWs) {
+      const version = await (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).json();
+      browserWs = new WebSocket(version.webSocketDebuggerUrl);
+      await new Promise(r => browserWs.onopen = r);
+      browserWs.onmessage = m => { const d = JSON.parse(m.data); if (d.id && browserPending.has(d.id)) browserPending.get(d.id)(d); };
+    }
+    return new Promise(r => { const i = ++browserId; browserPending.set(i, r); browserWs.send(JSON.stringify({ id: i, method, params })); });
+  };
   const mod = await import(path.resolve(args.script));
-  try { result = JSON.stringify(await mod.default({ send, evalJs, sleep: (ms) => new Promise(r => setTimeout(r, ms)), logs })); } catch (e) { result = JSON.stringify({ ok: false, error: String(e && e.stack || e) }); }
+  const limit = new Promise((_, reject) => setTimeout(() => reject(new Error('the script did not finish within --timeout')), timeout));
+  try { result = JSON.stringify(await Promise.race([limit, mod.default({ send, evalJs, browserSend, sleep: (ms) => new Promise(r => setTimeout(r, ms)), logs })])); } catch (e) { result = JSON.stringify({ ok: false, error: String(e && e.stack || e) }); }
 }
 while (!result && Date.now() - start < timeout) {
   await new Promise(r => setTimeout(r, 500));

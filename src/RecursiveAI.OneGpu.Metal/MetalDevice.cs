@@ -136,7 +136,14 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
         {
             var failure = Describe(entry.Buffer, $"submission {entry.Serial} ({entry.Passes} compute passes" + (entry.Label is null ? ")" : $", the last running '{entry.Label}')"));
             _messages.Add(failure.Message);
-            _failure ??= failure;
+            if (IsDeviceLoss(failure))
+            {
+                MarkLost(ToLost(failure));
+            }
+            else
+            {
+                _failure ??= failure;
+            }
         }
 
         if (entry.Frame)
@@ -164,9 +171,24 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
         return new GpuCommandFailedException($"Metal command buffer failed: {what}: {text}.{advice}", reason, code);
     }
 
+    // MTLCommandBufferError (Apple's Metal documentation): DeviceRemoved (11) says the GPU went away, AccessRevoked (4, formerly Blacklisted)
+    // says the system no longer lets this process use the GPU. Both leave the device unusable. Every other code (Timeout, PageFault, Internal,
+    // OutOfMemory, InvalidResource, ...) fails the one command buffer and the device carries on, so it stays a command failure.
+    const long ErrorAccessRevoked = 4;
+    const long ErrorDeviceRemoved = 11;
+
+    internal static bool IsDeviceLoss(GpuCommandFailedException failure) => failure.PlatformCode is ErrorAccessRevoked or ErrorDeviceRemoved;
+
+    internal static GpuDeviceLostException ToLost(GpuCommandFailedException failure) =>
+        new($"the GPU became unusable: {failure.Message}", "MTLCommandBuffer", GpuDeviceLostReason.Reported);
+
+    /// <summary>The exception a failed command buffer raises: the device loss when its error code says the device is gone, else the command failure.</summary>
+    internal Exception Classify(GpuCommandFailedException failure) => IsDeviceLoss(failure) ? MarkLost(ToLost(failure)) : failure;
+
     /// <summary>Throws, once, the error of a command buffer that failed since the last time the caller was told.</summary>
     void ThrowFailure()
     {
+        ThrowIfLost();
         if (_failure is { } failure)
         {
             _failure = null;
@@ -218,6 +240,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override GpuCommandEncoder BeginCommands()
     {
+        ThrowIfLost();
         ThrowIfDisposed();
         using var pool = new Pool();
         var cb = Msg.Obj(_queue, Sel.commandBuffer);
@@ -230,6 +253,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override void Submit(GpuCommandEncoder commands)
     {
+        ThrowIfLost();
         var enc = commands as MetalEncoder ?? throw new ArgumentException("encoder belongs to another backend", nameof(commands));
         if (enc.Device != this)
         {
@@ -271,6 +295,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override void WaitIdle()
     {
+        ThrowIfLost();
         ThrowIfDisposed();
         using var pool = new Pool();
         FlushUploads();
@@ -323,6 +348,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override void WriteBuffer(GpuBuffer buffer, ulong offset, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
         if ((b.Usage & BufferUsage.CopyDestination) == 0)
         {
@@ -352,6 +378,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override void WriteTexture(GpuTexture texture, uint mipLevel, uint layer, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
         ValidateSubresource(t, mipLevel, layer);
         var region = new TextureRegion(mipLevel, layer, 0, 0, 0, Math.Max(t.Width >> (int)mipLevel, 1), Math.Max(t.Height >> (int)mipLevel, 1), Math.Max(t.Depth >> (int)mipLevel, 1));
@@ -361,6 +388,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override void WriteTexture(GpuTexture texture, in TextureRegion region, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
         if ((t.Usage & TextureUsage.CopyDestination) == 0)
         {
@@ -459,6 +487,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override void ReadBuffer(GpuBuffer buffer, ulong offset, Span<byte> destination)
     {
+        ThrowIfLost();
         var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
@@ -489,6 +518,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     /// <inheritdoc />
     public override void ReadTexture(GpuTexture texture, uint mipLevel, uint layer, Span<byte> destination)
     {
+        ThrowIfLost();
         var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
         if ((t.Usage & TextureUsage.CopySource) == 0)
         {
@@ -522,7 +552,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             WaitOldest();
         }
 
-        if (_failure is not null)
+        if (_failure is not null || IsLost)
         {
             Objc.objc_release(staging);
             ThrowFailure();
@@ -547,17 +577,26 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             return;
         }
 
-        try
+        if (!IsLost)
         {
-            WaitIdle();
-        }
-        catch (GpuException)
-        {
-            // Tearing down after a failed device: release what we can.
+            try
+            {
+                WaitIdle();
+            }
+            catch (GpuException)
+            {
+                // Tearing down after a failed device: release what we can.
+            }
         }
 
         _waiter?.Dispose();
         _waiter = null;
+
+        // After a loss nothing waited for the submissions in flight; give back the references this backend holds on them.
+        while (_inflight.Count > 0)
+        {
+            Objc.objc_release(_inflight.Dequeue().Buffer);
+        }
 
         // Metal has no leak report of its own; buffers are the one resource this backend tallies, so a buffer nobody disposed shows up here.
         var leaked = Volatile.Read(ref _liveBuffers);

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using RecursiveAI.OneGpu.Vulkan.Interop;
 
@@ -39,6 +40,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     public const uint QueueFamilyIgnored = ~0u;
     public const ulong WholeSize = ~0UL;
 
+    TimeSpan _lostTimeout = DefaultLostTimeout;
     VkGlobalFns _global = null!;
     VkInstanceFns _instanceFns = null!;
     readonly VkDeviceFns _deviceFns = new();
@@ -97,8 +99,10 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     internal static VulkanDevice Create(GpuDeviceOptions options, VulkanInstance inst, int adapterIndex)
     {
         var info = inst.Adapters[adapterIndex];
+        var lostTimeout = ResolveLostTimeout(options.LostTimeout);
         var dev = new VulkanDevice(info.Info, inst.HasMessenger ? new ValidationSink() : null)
         {
+            _lostTimeout = lostTimeout,
             _instance = inst.Handle,
             _physical = info.Physical,
         };
@@ -360,6 +364,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     internal void Check(VkResult r, string call)
     {
+        r = Inject(r, call);
         if (r >= 0)
         {
             return;
@@ -368,9 +373,74 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         throw r switch
         {
             VkResult.ErrorOutOfDeviceMemory or VkResult.ErrorOutOfHostMemory => new GpuOutOfMemoryException($"{call} ran out of memory"),
-            VkResult.ErrorDeviceLost => new GpuDeviceLostException($"{call}: the device was lost", call),
+
+            // Vulkan 1.3, "Lost Device": any command may report it; the device stays lost and every later call fails the same way.
+            VkResult.ErrorDeviceLost => MarkLost(new GpuDeviceLostException($"{call}: the driver reported the device lost on {_adapter.Name}", call, GpuDeviceLostReason.Reported)),
             _ => new GpuException($"{call} failed on {_adapter.Name}: {r}"),
         };
+    }
+
+    /// <summary>Test hook: the next call with this name reports <c>VK_ERROR_DEVICE_LOST</c> instead of its real result.</summary>
+    internal volatile string? InjectLostAt;
+
+    // Test hook: the next submission also waits on a timeline semaphore nobody signals, which holds the queue (and so the main timeline)
+    // until ReleaseHang signals it. This is a hang that Vulkan allows, with no driver fault involved.
+    VkSemaphore _hangSemaphore;
+    bool _hangNext;
+    bool _hangReleased;
+
+    internal void HangNextSubmission()
+    {
+        if (_hangSemaphore.Value == 0)
+        {
+            var tci = new VkSemaphoreTypeCreateInfo { semaphoreType = VkSemaphoreType.Timeline, initialValue = 0 };
+            var sci = new VkSemaphoreCreateInfo { pNext = &tci };
+            VkSemaphore sem;
+            Check(_deviceFns.vkCreateSemaphore(_device, &sci, null, &sem), "vkCreateSemaphore");
+            Own(VkObjectType.Semaphore, (ulong)sem.Value);
+            _hangSemaphore = sem;
+        }
+
+        _hangNext = true;
+    }
+
+    /// <summary>Test hook: lets the held submission run, then waits (bypassing the lost state) until the GPU has finished it.</summary>
+    internal void ReleaseHang()
+    {
+        if (_device.Value == 0)
+        {
+            return;
+        }
+
+        if (_hangSemaphore.Value != 0 && !_hangReleased)
+        {
+            _hangReleased = true;
+            var info = new VkSemaphoreSignalInfo { semaphore = _hangSemaphore, value = 1 };
+            var r = _deviceFns.vkSignalSemaphore(_device, &info);
+            if (r < 0)
+            {
+                throw new GpuException($"vkSignalSemaphore failed: {r}");
+            }
+        }
+
+        var sem = _timeline;
+        var serial = _serial;
+        var wi = new VkSemaphoreWaitInfo { semaphoreCount = 1, pSemaphores = &sem, pValues = &serial };
+        _deviceFns.vkWaitSemaphores(_device, &wi, 30_000_000_000);
+
+        // The layer treats an idle queue as the proof that its semaphores are free again.
+        _deviceFns.vkQueueWaitIdle(_queue);
+    }
+
+    internal VkResult Inject(VkResult r, string call)
+    {
+        if (InjectLostAt is { } at && at == call)
+        {
+            InjectLostAt = null;
+            return VkResult.ErrorDeviceLost;
+        }
+
+        return r;
     }
 
     public override string[] TakeValidationMessages() => _sink?.Take() ?? [];
@@ -403,6 +473,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     internal void Poll()
     {
         CollectReadbacks();
+        if (IsLost)
+        {
+            return;
+        }
+
         ulong v;
         Check(_deviceFns.vkGetSemaphoreCounterValue(_device, _timeline, &v), "vkGetSemaphoreCounterValue");
         CompletedSerial = v;
@@ -453,27 +528,97 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             return;
         }
 
-        var sem = _timeline;
-        var wi = new VkSemaphoreWaitInfo { semaphoreCount = 1, pSemaphores = &sem, pValues = &serial };
-        Check(_deviceFns.vkWaitSemaphores(_device, &wi, ulong.MaxValue), "vkWaitSemaphores");
+        WaitTimeline(serial, "waiting for the GPU");
         Poll();
+    }
+
+    const long WaitSliceMs = 100;
+
+    /// <summary>
+    /// Waits until the timeline semaphore reaches <paramref name="value"/>, in slices of at most 100 ms (Vulkan 1.3, timeline semaphores:
+    /// <c>vkWaitSemaphores</c> with a finite timeout, then <c>vkGetSemaphoreCounterValue</c>). The device is lost when a slice reports
+    /// <c>VK_ERROR_DEVICE_LOST</c>, when another thread has already found it lost, or when the counter has not advanced for the lost timeout.
+    /// Touches no state that only the device's own thread may use, so the readback thread calls it too.
+    /// </summary>
+    internal void WaitTimeline(ulong value, string what)
+    {
+        Interlocked.Increment(ref GpuWaitCalls);
+        var sem = _timeline;
+        var limit = _lostTimeout;
+        var bounded = limit != Timeout.InfiniteTimeSpan;
+        var limitTicks = bounded ? (long)(limit.TotalSeconds * Stopwatch.Frequency) : long.MaxValue;
+        var mark = Stopwatch.GetTimestamp();
+        var last = 0UL;
+        var first = true;
+        while (true)
+        {
+            ThrowIfLost();
+            ulong now;
+            Check(_deviceFns.vkGetSemaphoreCounterValue(_device, sem, &now), "vkGetSemaphoreCounterValue");
+            if (now >= value)
+            {
+                return;
+            }
+
+            if (first || now != last)
+            {
+                // A completed submission is progress, so the clock restarts: the limit is time without any completion, not total wait time.
+                last = now;
+                mark = Stopwatch.GetTimestamp();
+                first = false;
+            }
+            else if (bounded && Stopwatch.GetTimestamp() - mark >= limitTicks)
+            {
+                throw MarkLost(new GpuDeviceLostException(
+                    $"{what}: no submission finished for {limit.TotalSeconds:0.###} s on {_adapter.Name} (last completed {now}, waiting for {value}); treating the device as lost",
+                    "vkWaitSemaphores",
+                    GpuDeviceLostReason.NoProgress));
+            }
+
+            var wi = new VkSemaphoreWaitInfo { semaphoreCount = 1, pSemaphores = &sem, pValues = &value };
+            var r = Inject(_deviceFns.vkWaitSemaphores(_device, &wi, (ulong)(WaitSliceMs * 1_000_000)), "vkWaitSemaphores");
+            if (r == VkResult.Success)
+            {
+                return;
+            }
+
+            if (r != VkResult.Timeout)
+            {
+                Check(r, "vkWaitSemaphores");
+            }
+        }
     }
 
     public override void WaitIdle()
     {
+        ThrowIfLost();
         if (_upload is not null)
         {
             Submit(BeginCommands());
         }
 
         WaitSerial(_serial);
+        WaitPresentsAndLayers();
+    }
 
-        // Presentation waits are not tracked by the timeline; an idle queue is the only sign they are done with their semaphores.
-        Check(_deviceFns.vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
+    /// <summary>
+    /// Once the timeline has caught up, only presentation work can still hold semaphores; the queue is idle when it is done (the layer also
+    /// treats a queue-idle wait as proof that staging memory is free). This call has no timeout of its own, so it runs only when presentation
+    /// or the layer needs it, and only after the bounded timeline wait has shown the GPU alive. A driver that hangs inside a present is not
+    /// something onegpu can interrupt.
+    /// </summary>
+    void WaitPresentsAndLayers()
+    {
+        if (_swapchains.Count > 0 || _sink is not null)
+        {
+            Interlocked.Increment(ref GpuWaitCalls);
+            Check(_deviceFns.vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
+        }
     }
 
     public override GpuCommandEncoder BeginCommands()
     {
+        ThrowIfLost();
         Poll();
         return _freeEncoders.Count > 0 ? _freeEncoders.Pop() : NewEncoder();
     }
@@ -491,6 +636,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     public override void Submit(GpuCommandEncoder commands)
     {
+        ThrowIfLost();
         var enc = (VulkanEncoder)commands;
         if (enc.Device != this)
         {
@@ -543,6 +689,12 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         var signals = stackalloc VkSemaphoreSubmitInfo[MaxSwap + 1];
         var nw = 0;
         var ns = 0;
+        if (_hangNext)
+        {
+            _hangNext = false;
+            waits[nw++] = new VkSemaphoreSubmitInfo { semaphore = _hangSemaphore, value = 1, stageMask = VkPipelineStageFlagBits2.AllCommands };
+        }
+
         signals[ns++] = new VkSemaphoreSubmitInfo { semaphore = _timeline, value = serial, stageMask = VkPipelineStageFlagBits2.AllCommands };
         for (var i = 0; i < _acquired.Count;)
         {
@@ -793,6 +945,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     public override void WriteBuffer(GpuBuffer buffer, ulong offset, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         var b = (VulkanBuffer)buffer;
         if ((b.Usage & BufferUsage.CopyDestination) == 0)
         {
@@ -816,6 +969,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     public override void WriteTexture(GpuTexture texture, uint mipLevel, uint layer, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         var t = (VulkanTexture)texture;
         ValidateSubresource(t, mipLevel, layer);
         var region = new TextureRegion(mipLevel, layer, 0, 0, 0, Math.Max(t.Width >> (int)mipLevel, 1), Math.Max(t.Height >> (int)mipLevel, 1), Math.Max(t.Depth >> (int)mipLevel, 1));
@@ -824,6 +978,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     public override void WriteTexture(GpuTexture texture, in TextureRegion region, ReadOnlySpan<byte> data)
     {
+        ThrowIfLost();
         var t = (VulkanTexture)texture;
         if ((t.Usage & TextureUsage.CopyDestination) == 0)
         {
@@ -866,6 +1021,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     public override void ReadBuffer(GpuBuffer buffer, ulong offset, Span<byte> destination)
     {
+        ThrowIfLost();
         var b = (VulkanBuffer)buffer;
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
@@ -890,6 +1046,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     public override void ReadTexture(GpuTexture texture, uint mipLevel, uint layer, Span<byte> destination)
     {
+        ThrowIfLost();
         var t = (VulkanTexture)texture;
         if ((t.Usage & TextureUsage.CopySource) == 0)
         {
@@ -914,22 +1071,30 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         Submit(enc);
         WaitSerial(_serial);
 
-        // Older validation layers only treat a queue-idle wait as proof that the staging buffer is free again.
-        Check(_deviceFns.vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
+        WaitPresentsAndLayers();
         new ReadOnlySpan<byte>(st.Alloc.Mapped, destination.Length).CopyTo(destination);
         ReleaseStaging(st);
     }
 
     // ---- teardown ----
 
+    bool _disposeStarted;
+
+    /// <summary>Test hook: counts calls that can block on the GPU (timeline waits and queue-idle waits).</summary>
+    internal int GpuWaitCalls;
+
     public override void Dispose()
     {
-        if (_disposed)
+        if (_disposeStarted)
         {
             return;
         }
 
-        if (_device.Value != 0)
+        _disposeStarted = true;
+
+        // A lost device is destroyed without waiting for the GPU at all. Otherwise the wait is the bounded timeline wait, so a hang during
+        // teardown also ends in a loss; the objects are destroyed either way.
+        if (_device.Value != 0 && _timeline.Value != 0 && !IsLost)
         {
             try
             {
@@ -938,16 +1103,42 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
                     Submit(BeginCommands());
                 }
 
-                _deviceFns.vkDeviceWaitIdle(_device);
+                WaitTimeline(_serial, "waiting for the GPU to finish before the device is destroyed");
+                WaitPresentsAndLayers();
             }
             catch (GpuException)
             {
-                // Tearing down after a lost device: destroy what we can.
+                // The device was lost during the wait: destroy what we can.
             }
         }
 
         StopReadbackWaiter();
 
+        // A device that was given up on because the GPU stopped making progress may still have a stuck queue, and a driver can block while
+        // it destroys objects that queue uses. Dispose must not wait for the GPU, so that teardown runs on a background thread and Dispose
+        // returns; if the GPU never comes back the thread simply never finishes.
+        if (IsLost && LostError!.Reason == GpuDeviceLostReason.NoProgress && !GpuHasFinished())
+        {
+            new Thread(Teardown) { IsBackground = true, Name = "onegpu teardown" }.Start();
+            return;
+        }
+
+        Teardown();
+    }
+
+    bool GpuHasFinished()
+    {
+        if (_device.Value == 0 || _timeline.Value == 0)
+        {
+            return true;
+        }
+
+        ulong v;
+        return _deviceFns.vkGetSemaphoreCounterValue(_device, _timeline, &v) >= 0 && v >= _serial;
+    }
+
+    void Teardown()
+    {
         foreach (var sc in _swapchains.ToArray())
         {
             sc.Dispose();
@@ -1028,6 +1219,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             if (_timeline.Value != 0)
             {
                 _deviceFns.vkDestroySemaphore(_device, _timeline, null);
+            }
+
+            if (_hangSemaphore.Value != 0)
+            {
+                _deviceFns.vkDestroySemaphore(_device, _hangSemaphore, null);
             }
 
             _memory?.Destroy();

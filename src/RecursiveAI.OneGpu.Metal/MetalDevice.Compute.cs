@@ -194,6 +194,7 @@ internal sealed unsafe partial class MetalDevice
     /// <inheritdoc />
     public override ValueTask ReadBufferAsync(GpuBuffer buffer, ulong offset, Memory<byte> destination)
     {
+        ThrowIfLost();
         var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
@@ -258,7 +259,7 @@ internal sealed unsafe partial class MetalDevice
             Msg.Void(_commandBuffer, Sel.waitUntilCompleted);
             if (Msg.UL(_commandBuffer, Sel.status) == MT.StatusError)
             {
-                throw Describe(_commandBuffer, "a readback");
+                throw device.Classify(Describe(_commandBuffer, "a readback"));
             }
         }
 

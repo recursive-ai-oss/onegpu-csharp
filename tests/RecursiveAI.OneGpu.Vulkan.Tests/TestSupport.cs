@@ -7,11 +7,11 @@ internal sealed class GpuFixture : IDisposable
 {
     public GpuDevice Device { get; }
 
-    public GpuFixture()
+    public GpuFixture(TimeSpan? lostTimeout = null)
     {
         try
         {
-            Device = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
+            Device = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true, LostTimeout = lostTimeout });
         }
         catch (GpuUnsupportedException e) when (e.Capability is null && Environment.GetEnvironmentVariable("ONEGPU_REQUIRE_DEVICE") != "1")
         {
@@ -24,7 +24,17 @@ internal sealed class GpuFixture : IDisposable
 
     public void Dispose()
     {
-        Device.WaitIdle();
+        if (!Device.IsLost)
+        {
+            Device.WaitIdle();
+        }
+        else if (Device is VulkanDevice lost)
+        {
+            // A lost device is destroyed without waiting. These tests lose a healthy device, so let its last submissions finish first and the
+            // layer has nothing to say about destroying objects in use.
+            lost.ReleaseHang();
+        }
+
         var messages = Device.TakeValidationMessages();
         Device.Dispose();
 

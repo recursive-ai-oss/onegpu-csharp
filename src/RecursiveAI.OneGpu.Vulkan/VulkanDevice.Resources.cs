@@ -9,6 +9,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuBuffer CreateBuffer(in BufferDesc desc)
     {
+        ThrowIfLost();
         if (desc.Size == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
@@ -27,6 +28,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuTexture CreateTexture(in TextureDesc desc)
     {
+        ThrowIfLost();
         if (desc.Width == 0 || desc.Height == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "texture size must be greater than zero");
@@ -170,6 +172,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuSampler CreateSampler(in SamplerDesc desc)
     {
+        ThrowIfLost();
         var aniso = desc.MaxAnisotropy > 1f && MaxAnisotropy > 1f;
         var ci = new VkSamplerCreateInfo
         {
@@ -195,6 +198,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuShader CreateShader(ShaderStage stage, ReadOnlySpan<byte> spirv, string entryPoint)
     {
+        ThrowIfLost();
         if (spirv.Length < 20 || spirv.Length % 4 != 0)
         {
             throw new ArgumentException("SPIR-V must be a whole number of 4-byte words with a 5-word header", nameof(spirv));
@@ -223,6 +227,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuPipelineLayout CreatePipelineLayout(ReadOnlySpan<ResourceBinding> bindings, in PushConstantRange pushConstants)
     {
+        ThrowIfLost();
         if (pushConstants.Size > _maxPushConstants || pushConstants.Size % 4 != 0)
         {
             throw new ArgumentException($"push constants must be a multiple of 4 bytes and at most {_maxPushConstants}", nameof(pushConstants));
@@ -396,6 +401,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuBindGroup CreateBindGroup(GpuPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries)
     {
+        ThrowIfLost();
         var pl = (VulkanPipelineLayout)layout;
         if (setIndex >= pl.Sets.Length)
         {
@@ -543,6 +549,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuGraphicsPipeline CreateGraphicsPipeline(GraphicsPipelineDesc desc)
     {
+        ThrowIfLost();
         var layout = (VulkanPipelineLayout)desc.Layout;
         var vs = (VulkanShader)desc.Vertex;
         if (vs.Stage != ShaderStage.Vertex)
@@ -701,6 +708,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuComputePipeline CreateComputePipeline(ComputePipelineDesc desc)
     {
+        ThrowIfLost();
         var layout = (VulkanPipelineLayout)desc.Layout;
         var cs = (VulkanShader)desc.Compute;
         if (cs.Stage != ShaderStage.Compute)
@@ -737,6 +745,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override GpuTimestampSet CreateTimestampSet(uint count)
     {
+        ThrowIfLost();
         if (!_caps.Timestamps)
         {
             throw new GpuUnsupportedException($"{Adapter.Name} cannot write timestamps from graphics and compute queues");
@@ -759,6 +768,7 @@ internal sealed unsafe partial class VulkanDevice
 
     public override bool TryReadTimestamps(GpuTimestampSet timestamps, uint first, Span<ulong> nanoseconds)
     {
+        ThrowIfLost();
         var s = (VulkanTimestampSet)timestamps;
         if (nanoseconds.IsEmpty)
         {
@@ -807,5 +817,9 @@ internal sealed unsafe partial class VulkanDevice
 
     ulong[] _timestampScratch = new ulong[64];
 
-    public override GpuSwapchain CreateSwapchain(in SurfaceSource surface, in SwapchainDesc desc) => new VulkanSwapchain(this, surface, desc);
+    public override GpuSwapchain CreateSwapchain(in SurfaceSource surface, in SwapchainDesc desc)
+    {
+        ThrowIfLost();
+        return new VulkanSwapchain(this, surface, desc);
+    }
 }

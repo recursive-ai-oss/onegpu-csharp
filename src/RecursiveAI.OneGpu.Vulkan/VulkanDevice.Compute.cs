@@ -160,6 +160,7 @@ internal sealed unsafe partial class VulkanDevice
     /// <summary>Copies a buffer range out once the GPU has finished the work submitted so far; only a helper thread waits for the GPU.</summary>
     public override ValueTask ReadBufferAsync(GpuBuffer buffer, ulong offset, Memory<byte> destination)
     {
+        ThrowIfLost();
         var b = (VulkanBuffer)buffer;
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
@@ -223,10 +224,7 @@ internal sealed unsafe partial class VulkanDevice
 
         protected override void WaitForGpu()
         {
-            var sem = device._timeline;
-            var serial = _serial;
-            var wi = new VkSemaphoreWaitInfo { semaphoreCount = 1, pSemaphores = &sem, pValues = &serial };
-            device.Check(device._deviceFns.vkWaitSemaphores(device._device, &wi, ulong.MaxValue), "vkWaitSemaphores");
+            device.WaitTimeline(_serial, "waiting for a readback");
         }
 
         protected override void CopyOut(Span<byte> destination) =>

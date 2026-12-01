@@ -16,6 +16,13 @@ internal static partial class Js
     [JSImport("exec", Module)]
     public static partial void Exec(int context, [JSMarshalAs<JSType.MemoryView>] Span<byte> stream);
 
+    // The script calls the callback with the reason ("destroyed" or "unknown") and the message when GPUDevice.lost resolves, or at once if it already has.
+    [JSImport("onLost", Module)]
+    public static partial void OnLost(int context, [JSMarshalAs<JSType.Function<JSType.String, JSType.String>>] Action<string, string> callback);
+
+    [JSImport("destroyDevice", Module)]
+    public static partial void DestroyDevice(int context);
+
     [JSImport("takeMessages", Module)]
     public static partial string TakeMessages(int context);
 

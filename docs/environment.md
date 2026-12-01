@@ -12,6 +12,7 @@ Read by the packages:
 | `ONEGPU_ADAPTER` | Vulkan, Metal | Picks the adapter whose name contains this text (case-insensitive) or whose kind is `software`, `discrete` or `integrated`. Wins over `GpuDeviceOptions.Adapter`. The first match in the backend's adapter order is used; no match throws `GpuUnsupportedException`. |
 | `ONEGPU_VALIDATION` | Vulkan | `1` or `true` turns on the Khronos validation layer, as `GpuDeviceOptions.Validation` does. Messages are collected per device (`GpuDevice.TakeValidationMessages`). |
 | `ONEGPU_VALIDATION_OPTIONAL` | Vulkan | `1` or `true` makes `GpuDeviceOptions.RequireValidation` fall back to running without the layer, with a notice, when the layer is not installed. Otherwise a missing layer throws. |
+| `ONEGPU_DEVICE_LOST_TIMEOUT` | Vulkan | Seconds a wait for the GPU may see no submission finish before the device counts as lost (`GpuDeviceLostReason.NoProgress`). `0` or `inf` waits without a limit. Used when `GpuDeviceOptions.LostTimeout` is null; default 10. Anything else that is not a number throws `GpuUnsupportedException` at device creation. |
 | `ONEGPU_VULKAN_LIBRARY` | Vulkan | A path or name of a Vulkan loader to try before the system's (`libvulkan.so.1`, `vulkan-1.dll`, `libvulkan.1.dylib`). |
 
 Read by the tests, tools and benchmarks only (never by a package):
@@ -20,6 +21,8 @@ Read by the tests, tools and benchmarks only (never by a package):
 |---|---|
 | `ONEGPU_ARTIFACTS` | Build output folder (default `artifacts/` in the repository). Read by `Directory.Build.props`. |
 | `ONEGPU_REQUIRE_DEVICE` | `1` makes a missing GPU fail a device test instead of skipping it. `tools/ci/env.sh` sets it. |
+| `ONEGPU_TEST_STUCK_DISPOSE` | `1` runs the test that disposes a device while its queue is still held, which makes the validation layer report objects in use. |
+| `ONEGPU_TEST_REAL_HANG` | `1` runs the test that keeps a real GPU busy for about 12 s to show the loss is reported. `ONEGPU_TEST_NOTES` names a file that test appends its result lines to. |
 | `ONEGPU_CHROME` | The Chrome executable `tools/web/run-page.mjs` starts. |
 | `ONEGPU_PARITY_REPORT`, `ONEGPU_REPORT`, `ONEGPU_GOLDEN_REPORT` | A file that the parity, throughput and golden-image tests append their result rows to. |
 | `ONEGPU_UPDATE_GOLDENS`, `ONEGPU_CAPTURE_DIR` | `1` rewrites the golden images in `testdata/`; the folder the render tests save captures to. |

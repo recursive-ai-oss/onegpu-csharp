@@ -106,7 +106,63 @@ empty grid (a zero dimension) is counted although it runs nothing. `PassCountTes
 |---|---|---|
 | `GpuUnsupportedException` | a capability is missing or a limit is exceeded | `Capability`, `Expected`, `Actual` |
 | `GpuOutOfMemoryException` | the device or host has no memory left | `RequestedBytes` |
-| `GpuDeviceLostException` | the driver reset or the GPU was removed | `Operation`, the API call that saw it |
+| `GpuDeviceLostException` | the driver reset or the GPU was removed, no submission finished in time, or the loss was simulated | `Operation`, the API call that saw it; `Reason` (see [Device loss](#device-loss)) |
+
+## Device loss
+
+A GPU can reset or disappear while work is queued (a driver fault, a watchdog, a removed adapter, a crashed browser GPU process). onegpu
+reports that; it never waits forever for a GPU that is not coming back.
+
+- `GpuDevice.IsLost` is true once the device is lost and stays true. `LostError` is the `GpuDeviceLostException` that describes it.
+- `GpuDevice.Lost` is raised once, with `GpuDeviceLostEventArgs.Error`, on the thread that found the loss: the thread inside the failing
+  call, the readback thread (for a pending `ReadAsync`), or the browser's main thread. `IsLost` is already true in the handler. A handler
+  added after the loss is called at once. An exception thrown by a handler is swallowed and never replaces the exception the failing call
+  throws. A handler may call `Dispose` on the device.
+- After the loss every call that needs the GPU throws the same `GpuDeviceLostException` at once: `BeginCommands`, `Submit`, `WaitIdle`,
+  reads, writes, `Create*`, swapchain `TryAcquire`, `Present` and `Resize`. A pending `ReadAsync` faults its task with it. Plain
+  properties still work: `Backend`, `Adapter`, `Capabilities`, `IsLost`, `LostError`, `MemoryStats` and `TakeValidationMessages`.
+- `Dispose` on a lost device (and on resources made from it) never waits for the GPU and does not throw because of the loss. Make a new
+  device to continue; onegpu does not recreate one.
+- `Reason`: `Reported` (the API said so: Vulkan `VK_ERROR_DEVICE_LOST`, a Metal device-removed or access-revoked command-buffer error, WebGPU's
+  `unknown`), `NoProgress` (Vulkan: see below), `Destroyed` (WebGPU `device.lost` with reason `destroyed`, for example `GPUDevice.destroy()`),
+  `Simulated` (`GpuDevice.SimulateLoss()`, for testing a consumer's handling; on WebGPU it calls `GPUDevice.destroy()` and the resulting
+  `device.lost` is not raised a second time).
+
+### Every wait on the GPU, per backend
+
+**Vulkan.** Each wait for submitted work is a loop of `vkWaitSemaphores` calls on the device's timeline semaphore with a finite timeout of at
+most 100 ms, re-reading `vkGetSemaphoreCounterValue` between them (Vulkan 1.3, timeline semaphores). The loop ends in one of three ways:
+the value is reached; the call (or any other call) returns `VK_ERROR_DEVICE_LOST`, which makes the device lost with `Reason = Reported` (Vulkan
+"Lost Device"); or the counter has not advanced for `GpuDeviceOptions.LostTimeout`, which makes it lost with `Reason = NoProgress` and a
+message that names the wait, the last completed and awaited values and the timeout. The limit is time without a finished submission, not
+total waiting time: a long queue of short submissions does not trip it. The default is 10 seconds, `ONEGPU_DEVICE_LOST_TIMEOUT` (seconds;
+`0` or `inf` for no limit) changes the default and `LostTimeout` overrides it per device (`Timeout.InfiniteTimeSpan` restores the old
+behaviour of waiting without a limit). Another thread's loss (or `SimulateLoss`) ends a wait in progress within the 100 ms slice.
+
+| Where | What waits | Bounded by |
+|---|---|---|
+| `Submit` throttle (more than `MaxFramesInFlight` submissions running) | timeline wait | the loop above |
+| `WaitIdle`, `ReadBuffer`, `ReadTexture`, staging reuse when the staging budget is full | timeline wait | the loop above |
+| `ReadAsync` (readback thread) | timeline wait on the thread that finishes readbacks | the loop above |
+| `Dispose` of a device that is not lost | timeline wait for the last submission | the loop above |
+| `Dispose` of a lost device | nothing | does not wait |
+| `WaitIdle`, `ReadBuffer`/`ReadTexture` with a window system or validation layer | `vkQueueWaitIdle`, only after the timeline wait has shown the GPU alive; it ends when presentation work ends | no timeout of its own |
+| swapchain `TryAcquire` | `vkAcquireNextImageKHR` | `GpuSwapchain.AcquireTimeout` (default 2 s, at most 60 s); a timeout skips the frame |
+| swapchain `Present` | `vkQueuePresentKHR`, which has no timeout parameter | `VK_ERROR_DEVICE_LOST` makes the device lost, `VK_ERROR_SURFACE_LOST_KHR` raises `GpuSurfaceLostException`; a hang inside the driver's present is outside onegpu's control |
+
+A device given up on with `NoProgress` may still have a stuck queue, and a driver can block while it destroys what that queue uses. So
+`Dispose` of such a device runs the destruction on a background thread and returns at once; if the GPU never comes back that thread never ends.
+
+**Metal.** A command buffer that finishes with `MTLCommandBufferError` `deviceRemoved` (11) or `accessRevoked` (4) makes the device lost
+(`Reported`); every other error (timeout, page fault, internal, out of memory, invalid resource) is a `GpuCommandFailedException` for that
+buffer and the device carries on. Waits are `waitUntilCompleted` on command buffers; Metal offers no timeout on them, but the system's own
+watchdog ends a hung buffer with an error, so there is no progress timer and `LostTimeout` does not apply. `Dispose` of a lost device does
+not wait. `MTLDevice` has no property that says it was removed, so removal is seen only through command-buffer errors.
+
+**WebGPU.** A browser cannot block on the GPU. `GPUDevice.lost` resolves with reason `destroyed` (`Destroyed`) or `unknown` (`Reported`) and
+raises `Lost` on the main thread with the browser's message. A read whose `mapAsync` was aborted by the loss ends with
+`GpuDeviceLostException`, never with the script's `AbortError`. There is no progress timer. Closing or crashing the browser's GPU process
+loses every device on the page.
 
 ## Memory statistics
 
