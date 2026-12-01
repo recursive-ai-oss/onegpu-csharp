@@ -135,7 +135,7 @@ most 100 ms, re-reading `vkGetSemaphoreCounterValue` between them (Vulkan 1.3, t
 the value is reached; the call (or any other call) returns `VK_ERROR_DEVICE_LOST`, which makes the device lost with `Reason = Reported` (Vulkan
 "Lost Device"); or the counter has not advanced for `GpuDeviceOptions.LostTimeout`, which makes it lost with `Reason = NoProgress` and a
 message that names the wait, the last completed and awaited values and the timeout. The limit is time without a finished submission, not
-total waiting time: a long queue of short submissions does not trip it. The default is 10 seconds, `ONEGPU_DEVICE_LOST_TIMEOUT` (seconds;
+total waiting time: a long queue of short submissions does not trip it. The default is 10 seconds on a hardware adapter and no limit on a software one (lavapipe, SwiftShader: no driver reset can happen there, so a long silence is slow work and a false loss would be permanent; `VK_ERROR_DEVICE_LOST` and `SimulateLoss` still apply), `ONEGPU_DEVICE_LOST_TIMEOUT` (seconds;
 `0` or `inf` for no limit) changes the default and `LostTimeout` overrides it per device (`Timeout.InfiniteTimeSpan` restores the old
 behaviour of waiting without a limit). Another thread's loss (or `SimulateLoss`) ends a wait in progress within the 100 ms slice.
 

@@ -478,7 +478,7 @@ public sealed class GpuDeviceOptions
     /// How long a wait for the GPU may see no submission finish before the device counts as lost
     /// (<see cref="GpuDeviceLostReason.NoProgress"/>). The time runs from the start of the wait and restarts whenever a submission completes,
     /// so a long queue of short submissions never trips it. Null uses the environment variable ONEGPU_DEVICE_LOST_TIMEOUT (seconds; <c>0</c>
-    /// or <c>inf</c> for no limit), else 10 seconds. <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> waits without a limit, so a hung GPU
+    /// or <c>inf</c> for no limit), else 10 seconds on a hardware adapter and no limit on a software one (lavapipe, SwiftShader: there is no driver reset to wait for, so silence means slow work). <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> waits without a limit, so a hung GPU
     /// that the driver never reports hangs the caller. Other values must be positive. Applies to the Vulkan backend; Metal and the browser
     /// report losses the platform raises and have no progress timer.
     /// </summary>

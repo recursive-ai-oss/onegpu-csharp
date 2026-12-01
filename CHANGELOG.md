@@ -12,7 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   waits for the GPU.
 - Vulkan: every wait for submitted work (`Submit` throttle, `WaitIdle`, reads, asynchronous readback, `Dispose`) is a loop of bounded timeline
   waits. The device is lost on `VK_ERROR_DEVICE_LOST` from any call, or when no submission finishes for `GpuDeviceOptions.LostTimeout`
-  (default 10 s; `ONEGPU_DEVICE_LOST_TIMEOUT`; `Timeout.InfiniteTimeSpan` for the old unbounded wait).
+  (default 10 s on hardware adapters, none on software adapters; `ONEGPU_DEVICE_LOST_TIMEOUT`; `Timeout.InfiniteTimeSpan` for the old unbounded wait).
 - WebGPU: `GPUDevice.lost` raises the event (`Destroyed` or `Reported`); reads aborted by a loss throw `GpuDeviceLostException`.
 - Metal: command buffers that fail with `deviceRemoved` or `accessRevoked` lose the device.
 - `GpuDevice.SimulateLoss()` marks a device lost through the same path as a real loss, for testing how an application handles it.

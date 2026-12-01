@@ -129,8 +129,8 @@ public abstract partial class GpuDevice
         }
     }
 
-    /// <summary>The no-progress limit in effect: the option, else the environment variable, else ten seconds. <see cref="Timeout.InfiniteTimeSpan"/> means none.</summary>
-    internal static TimeSpan ResolveLostTimeout(TimeSpan? option)
+    /// <summary>The no-progress limit in effect: the option, else the environment variable, else ten seconds on hardware and none on a software adapter. <see cref="Timeout.InfiniteTimeSpan"/> means none.</summary>
+    internal static TimeSpan ResolveLostTimeout(TimeSpan? option, AdapterKind kind = AdapterKind.Other)
     {
         if (option is { } o)
         {
@@ -145,7 +145,8 @@ public abstract partial class GpuDevice
         var text = Environment.GetEnvironmentVariable(LostTimeoutVariable);
         if (string.IsNullOrWhiteSpace(text))
         {
-            return DefaultLostTimeout;
+            // A software driver has no channel to reset, so a long silence there is slow work, not a lost device; a false loss is permanent.
+            return kind == AdapterKind.Software ? Timeout.InfiniteTimeSpan : DefaultLostTimeout;
         }
 
         text = text.Trim();

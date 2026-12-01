@@ -4,13 +4,13 @@ namespace RecursiveAI.OneGpu.Tests;
 [Collection("environment")]
 public sealed class LostTimeoutTests
 {
-    static TimeSpan Resolve(string? variable, TimeSpan? option = null)
+    static TimeSpan Resolve(string? variable, TimeSpan? option = null, AdapterKind kind = AdapterKind.Other)
     {
         var old = Environment.GetEnvironmentVariable("ONEGPU_DEVICE_LOST_TIMEOUT");
         Environment.SetEnvironmentVariable("ONEGPU_DEVICE_LOST_TIMEOUT", variable);
         try
         {
-            return GpuDevice.ResolveLostTimeout(option);
+            return GpuDevice.ResolveLostTimeout(option, kind);
         }
         finally
         {
@@ -20,6 +20,23 @@ public sealed class LostTimeoutTests
 
     [Fact]
     public void WithNothingSetTheLimitIsTenSeconds() => Assert.Equal(TimeSpan.FromSeconds(10), Resolve(null));
+
+    [Theory]
+    [InlineData(AdapterKind.Discrete)]
+    [InlineData(AdapterKind.Integrated)]
+    [InlineData(AdapterKind.Virtual)]
+    [InlineData(AdapterKind.Other)]
+    public void HardwareDefaultsToTenSeconds(AdapterKind kind) => Assert.Equal(TimeSpan.FromSeconds(10), Resolve(null, null, kind));
+
+    [Fact]
+    public void SoftwareDefaultsToNoLimit() => Assert.Equal(Timeout.InfiniteTimeSpan, Resolve(null, null, AdapterKind.Software));
+
+    [Fact]
+    public void OptionAndVariableOverrideTheSoftwareDefault()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(2), Resolve(null, TimeSpan.FromSeconds(2), AdapterKind.Software));
+        Assert.Equal(TimeSpan.FromSeconds(7), Resolve("7", null, AdapterKind.Software));
+    }
 
     [Theory]
     [InlineData("3", 3000)]

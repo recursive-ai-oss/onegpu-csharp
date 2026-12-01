@@ -99,7 +99,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     internal static VulkanDevice Create(GpuDeviceOptions options, VulkanInstance inst, int adapterIndex)
     {
         var info = inst.Adapters[adapterIndex];
-        var lostTimeout = ResolveLostTimeout(options.LostTimeout);
+        var lostTimeout = ResolveLostTimeout(options.LostTimeout, info.Info.Kind);
         var dev = new VulkanDevice(info.Info, inst.HasMessenger ? new ValidationSink() : null)
         {
             _lostTimeout = lostTimeout,
