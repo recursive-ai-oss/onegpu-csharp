@@ -11,7 +11,7 @@ machine-learning inference needs, written in HLSL and compiled at build time for
 onemodel's `RecursiveAI.OneModel.Gpu` package (OneModel 1.3.0 and later) runs ONNX models on these kernels, and onegame, the family's game engine, takes its GPU layer from
 these packages (its render graph and 2D/3D rendering stay in onegame).
 
-**Status:** 1.0.0, released on [nuget.org](https://www.nuget.org/packages/RecursiveAI.OneGpu.Backends/1.0.0). The public API is frozen: a change that breaks it needs a new major version.
+**Status:** 1.1.0, released on [nuget.org](https://www.nuget.org/packages/RecursiveAI.OneGpu.Backends/1.1.0). The public API is frozen: a change that breaks it needs a new major version.
 
 | Package | What it is |
 |---|---|
@@ -36,8 +36,8 @@ these packages (its render graph and 2D/3D rendering stay in onegame).
 ## Install
 
 ```
-dotnet add package RecursiveAI.OneGpu.Backends --version 1.0.0
-dotnet add package RecursiveAI.OneGpu.Kernels --version 1.0.0
+dotnet add package RecursiveAI.OneGpu.Backends --version 1.1.0
+dotnet add package RecursiveAI.OneGpu.Kernels --version 1.1.0
 ```
 
 `Backends` brings the three backends; reference `RecursiveAI.OneGpu` and one backend alone to be smaller.
