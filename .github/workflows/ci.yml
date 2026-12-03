@@ -1,5 +1,7 @@
 name: ci
 
+# One Linux job. The browser build and packing run on self-hosted test machines and report as commit statuses (`matrix/*`).
+#
 # Runs on every push to main, on ci-check/** branches (a release candidate is checked there before its tag) and on pull requests.
 #
 # GitHub-hosted runners have no GPU. The Vulkan tests run on Mesa's software driver (lavapipe) with the Khronos validation layer, both from
@@ -23,6 +25,7 @@ env:
 
 jobs:
   linux:
+    timeout-minutes: 45
     runs-on: ubuntu-24.04 # the validation layer pinned in tools/ci/fetch-validation-layer.sh is an Ubuntu 24.04 package
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,44 +52,3 @@ jobs:
         run: VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json tools/ci/test-vulkan.sh
       - name: Native AOT smoke (warnings are errors)
         run: VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json tools/ci/aot-smoke.sh
-
-  browser-wasm:
-    # Builds the WebGPU backend and the browser test runner for WebAssembly. Running them needs a browser, which tools/ci/test-web.sh does.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Keep build output out of the checkout
-        run: echo "ONEGPU_ARTIFACTS=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          global-json-file: global.json
-      - name: Install the WebAssembly tools
-        run: dotnet workload install wasm-tools
-      - name: Publish the browser runner (builds the WebGPU backend and the kernels for WebAssembly)
-        run: dotnet publish tests/RecursiveAI.OneGpu.WebRunner -c Release -o "$RUNNER_TEMP/web"
-      - name: The script module is in the output
-        run: find "$RUNNER_TEMP/web/wwwroot" -name 'onegpu*.js' | grep .
-
-  pack:
-    # Packs the six packages at the version in Directory.Build.props with package validation on. Nothing is pushed anywhere.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Keep build output out of the checkout
-        run: echo "ONEGPU_ARTIFACTS=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          global-json-file: global.json
-      - name: Pack
-        run: |
-          for project in src/*/*.csproj; do dotnet pack "$project" -c Release -o "$RUNNER_TEMP/packages"; done
-          ls -l "$RUNNER_TEMP/packages"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: packages
-          path: ${{ runner.temp }}/packages/*
-          if-no-files-found: error
