@@ -89,7 +89,7 @@ internal sealed unsafe class MetalSwapchain : GpuSwapchain
             _wrappers.RemoveAt(0);
         }
 
-        var wrapper = new MetalTexture(texture, false, new TextureDesc(_width, _height, _format, _usage));
+        var wrapper = new MetalTexture(texture, false, new TextureDesc(_width, _height, _format, _usage)) { Owner = _dev };
         _wrappers.Add(wrapper);
         backbuffer = wrapper;
         return AcquireStatus.Ready;

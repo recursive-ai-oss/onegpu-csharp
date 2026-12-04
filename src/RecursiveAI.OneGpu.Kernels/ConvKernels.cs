@@ -137,8 +137,10 @@ public sealed class ConvKernels : IDisposable
     /// </summary>
     /// <param name="problem">The convolution.</param>
     /// <param name="half">True for float16 operands, false for float32.</param>
+    /// <exception cref="GpuKernelShapeException">The shape is not valid.</exception>
     public string DescribeVariant(in ConvProblem problem, bool half)
     {
+        CheckProblem(problem);
         var shape = ChooseVariant(problem);
         if (shape == ConvVariant.Depthwise)
         {
@@ -172,8 +174,10 @@ public sealed class ConvKernels : IDisposable
     /// </summary>
     /// <param name="problem">The convolution; it must be valid.</param>
     /// <param name="half">True for float16 operands, false for float32.</param>
+    /// <exception cref="GpuKernelShapeException">The shape is not valid.</exception>
     public ConvScratch Scratch(in ConvProblem problem, bool half)
     {
+        CheckProblem(problem);
         var variant = ChooseVariant(problem);
         long ohw = (long)problem.OutHeight * problem.OutWidth;
         long yImage = problem.OutChannels * ohw;
@@ -206,8 +210,10 @@ public sealed class ConvKernels : IDisposable
 
     /// <summary>The scratch a transposed convolution needs: float32 columns (the matrix product's result), for both element types. See <see cref="Scratch(in ConvProblem, bool)"/>.</summary>
     /// <param name="problem">The transposed convolution; it must be valid.</param>
+    /// <exception cref="GpuKernelShapeException">The shape is not valid.</exception>
     public static ConvScratch Scratch(in ConvTransposeProblem problem)
     {
+        CheckTransposeProblem(problem);
         long perImage = (long)problem.OutChannels * problem.KernelHeight * problem.KernelWidth * problem.Height * problem.Width;
         return new ConvScratch(perImage * problem.Batch, 0, perImage, 0);
     }
@@ -218,20 +224,32 @@ public sealed class ConvKernels : IDisposable
     /// device that cuts a small grid's k into ranges needs the partial-sum planes as well, so size scratch with <see cref="Scratch(in ConvProblem, bool)"/>, which knows the device.
     /// </summary>
     /// <param name="problem">The convolution; it must be valid.</param>
-    public static long ColumnElements(in ConvProblem problem) =>
-        ChooseVariant(problem) == ConvVariant.Im2ColMatrixProduct
+    /// <exception cref="GpuKernelShapeException">The shape is not valid.</exception>
+    public static long ColumnElements(in ConvProblem problem)
+    {
+        CheckProblem(problem);
+        return ChooseVariant(problem) == ConvVariant.Im2ColMatrixProduct
             ? (long)problem.Batch * problem.InChannels * problem.KernelHeight * problem.KernelWidth * problem.OutHeight * problem.OutWidth
             : 0;
+    }
 
     /// <summary>Elements of float32 accumulators the whole batch needs for float16 (the output's element count; float32 convolutions accumulate in the output itself and need none).</summary>
     /// <param name="problem">The convolution; it must be valid.</param>
-    public static long AccumulatorElements(in ConvProblem problem) =>
-        ChooseVariant(problem) == ConvVariant.Depthwise ? 0 : (long)problem.Batch * problem.OutChannels * problem.OutHeight * problem.OutWidth;
+    /// <exception cref="GpuKernelShapeException">The shape is not valid.</exception>
+    public static long AccumulatorElements(in ConvProblem problem)
+    {
+        CheckProblem(problem);
+        return ChooseVariant(problem) == ConvVariant.Depthwise ? 0 : (long)problem.Batch * problem.OutChannels * problem.OutHeight * problem.OutWidth;
+    }
 
     /// <summary>Elements of float32 scratch the whole batch of a transposed convolution needs (the matrix product's result, one value per output channel, kernel tap and input position).</summary>
     /// <param name="problem">The transposed convolution; it must be valid.</param>
-    public static long ColumnElements(in ConvTransposeProblem problem) =>
-        (long)problem.Batch * problem.OutChannels * problem.KernelHeight * problem.KernelWidth * problem.Height * problem.Width;
+    /// <exception cref="GpuKernelShapeException">The shape is not valid.</exception>
+    public static long ColumnElements(in ConvTransposeProblem problem)
+    {
+        CheckTransposeProblem(problem);
+        return (long)problem.Batch * problem.OutChannels * problem.KernelHeight * problem.KernelWidth * problem.Height * problem.Width;
+    }
 
     /// <summary>
     /// Records a float32 convolution <c>y = activation(conv(x, w) + bias + residual)</c>.
@@ -954,6 +972,12 @@ public sealed class ConvKernels : IDisposable
             throw new GpuKernelShapeException(name, "width", $"the kernel ({p.KernelWidth} with dilation {p.DilationWidth}) does not fit the padded input ({p.Width} + {p.PadLeft} + {p.PadRight})");
         }
     }
+
+    // The sizing helpers are public and take what a model gave them, so they check the shape as Encode does: the arithmetic below them
+    // (a division by the number of output pixels, products of extents) is only meant for shapes that passed.
+    static void CheckProblem(in ConvProblem p) => CheckConv(p, p.OutHeight, p.OutWidth);
+
+    static void CheckTransposeProblem(in ConvTransposeProblem p) => CheckTranspose(p, p.OutHeight, p.OutWidth);
 
     static void CheckTranspose(in ConvTransposeProblem p, long oh, long ow)
     {

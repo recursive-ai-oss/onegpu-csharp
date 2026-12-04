@@ -158,7 +158,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     public override void BeginPassTiming(in PassTiming timing)
     {
         EnsureNoPass();
-        var set = (VulkanTimestampSet)timing.Set;
+        var set = (VulkanTimestampSet)GpuChecks.Use(_dev, timing.Set, "timing");
         if ((ulong)timing.First + (ulong)timing.MaxPasses * 2 > set.Count)
         {
             throw new ArgumentOutOfRangeException(nameof(timing), "timing range extends past the end of the timestamp set");
@@ -213,11 +213,24 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
             throw new ArgumentException($"the bind group has {g.DynamicCount} dynamic bindings but {offsets.Length} offsets were given");
         }
 
-        foreach (var o in offsets)
+        for (var i = 0; i < offsets.Length; i++)
         {
+            var o = offsets[i];
             if (o % GpuDevice.DynamicOffsetAlignment != 0)
             {
                 throw new ArgumentException($"dynamic offset {o} is not a multiple of {GpuDevice.DynamicOffsetAlignment}");
+            }
+
+            // The offset moves the binding's range; the moved range must stay inside the buffer
+            // (VUID-vkCmdBindDescriptorSets-pDescriptorSets-01979, -06715).
+            if (i < g.Dynamics.Length)
+            {
+                var r = g.Dynamics[i];
+                var start = r.Offset + o;
+                if (start < r.Offset || start > r.Buffer.Size || r.Size > r.Buffer.Size - start)
+                {
+                    throw new ArgumentException($"dynamic offset {o} moves binding {r.Binding} past the end of its buffer ({r.Buffer.Size} bytes)");
+                }
             }
         }
     }
@@ -319,22 +332,34 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     static VkImageSubresourceLayers Layers(VulkanTexture t, uint mip, uint layer) =>
         new() { aspectMask = t.Aspect, mipLevel = mip, baseArrayLayer = layer, layerCount = 1 };
 
+    static void ValidateSubresource(VulkanTexture t, uint mip, uint layer)
+    {
+        if (mip >= t.MipLevels || layer >= t.ArrayLayers)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mip), "mip level or layer out of range");
+        }
+    }
+
     static VkExtent3D LevelExtent(VulkanTexture t, uint mip) =>
         new() { width = Math.Max(t.Width >> (int)mip, 1), height = Math.Max(t.Height >> (int)mip, 1), depth = Math.Max(t.Depth >> (int)mip, 1) };
 
     public override void CopyBuffer(GpuBuffer source, ulong sourceOffset, GpuBuffer destination, ulong destinationOffset, ulong size)
     {
         EnsureNoPass();
-        var s = (VulkanBuffer)source;
-        var d = (VulkanBuffer)destination;
+        var s = (VulkanBuffer)GpuChecks.Use(_dev, source, nameof(source));
+        var d = (VulkanBuffer)GpuChecks.Use(_dev, destination, nameof(destination));
         if ((s.Usage & BufferUsage.CopySource) == 0 || (d.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("copy needs CopySource on the source and CopyDestination on the destination buffer");
         }
 
-        if (sourceOffset + size > s.Size || destinationOffset + size > d.Size)
+        // Overflow-safe: an offset or size near 2^64 must not wrap past the end check (VUID-vkCmdCopyBuffer-srcOffset-00113, -dstOffset-00114, -size-00115).
+        GpuChecks.Range(s.Size, sourceOffset, size, nameof(size), "copy extends past the end of the source buffer");
+        GpuChecks.Range(d.Size, destinationOffset, size, nameof(size), "copy extends past the end of the destination buffer");
+        if (size == 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(size), "copy extends past the end of a buffer");
+            // A zero-sized region is invalid for the driver call (VUID-VkBufferCopy-size-01988) and copies nothing.
+            return;
         }
 
         Barrier(s, Use.CopySource);
@@ -408,13 +433,15 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     public override void CopyTextureToBuffer(GpuTexture source, uint mipLevel, uint layer, GpuBuffer destination, ulong destinationOffset)
     {
         EnsureNoPass();
-        var t = (VulkanTexture)source;
-        var d = (VulkanBuffer)destination;
+        var t = (VulkanTexture)GpuChecks.Use(_dev, source, nameof(source));
+        var d = (VulkanBuffer)GpuChecks.Use(_dev, destination, nameof(destination));
         if ((t.Usage & TextureUsage.CopySource) == 0 || (d.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("copy needs CopySource on the texture and CopyDestination on the buffer");
         }
 
+        ValidateSubresource(t, mipLevel, layer);
+        GpuChecks.Range(d.Size, destinationOffset, GpuDevice.LevelByteSize(t.Format, t.Width, t.Height, t.Depth, mipLevel), nameof(destinationOffset), "the texture level does not fit in the buffer");
         Barrier(t, Use.CopySource);
         Barrier(d, Use.CopyDestination);
         var region = new VkBufferImageCopy { bufferOffset = destinationOffset, imageSubresource = Layers(t, mipLevel, layer), imageExtent = LevelExtent(t, mipLevel) };
@@ -424,13 +451,15 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     public override void CopyBufferToTexture(GpuBuffer source, ulong sourceOffset, GpuTexture destination, uint mipLevel, uint layer)
     {
         EnsureNoPass();
-        var s = (VulkanBuffer)source;
-        var t = (VulkanTexture)destination;
+        var s = (VulkanBuffer)GpuChecks.Use(_dev, source, nameof(source));
+        var t = (VulkanTexture)GpuChecks.Use(_dev, destination, nameof(destination));
         if ((s.Usage & BufferUsage.CopySource) == 0 || (t.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("copy needs CopySource on the buffer and CopyDestination on the texture");
         }
 
+        ValidateSubresource(t, mipLevel, layer);
+        GpuChecks.Range(s.Size, sourceOffset, GpuDevice.LevelByteSize(t.Format, t.Width, t.Height, t.Depth, mipLevel), nameof(sourceOffset), "the texture level does not fit in the buffer");
         Barrier(s, Use.CopySource);
         Barrier(t, Use.CopyDestination);
         var region = new VkBufferImageCopy { bufferOffset = sourceOffset, imageSubresource = Layers(t, mipLevel, layer), imageExtent = LevelExtent(t, mipLevel) };
@@ -440,8 +469,8 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     public override void CopyTexture(GpuTexture source, GpuTexture destination)
     {
         EnsureNoPass();
-        var s = (VulkanTexture)source;
-        var d = (VulkanTexture)destination;
+        var s = (VulkanTexture)GpuChecks.Use(_dev, source, nameof(source));
+        var d = (VulkanTexture)GpuChecks.Use(_dev, destination, nameof(destination));
         if ((s.Usage & TextureUsage.CopySource) == 0 || (d.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("copy needs CopySource on the source and CopyDestination on the destination texture");
@@ -472,7 +501,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     public override void GenerateMips(GpuTexture texture)
     {
         EnsureNoPass();
-        var t = (VulkanTexture)texture;
+        var t = (VulkanTexture)GpuChecks.Use(_dev, texture, nameof(texture));
         if (t.MipLevels < 2)
         {
             return;
@@ -576,7 +605,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         for (var i = 0; i < colors.Length; i++)
         {
             ref readonly var c = ref colors[i];
-            var t = (VulkanTexture)c.Target;
+            var t = (VulkanTexture)GpuChecks.Use(_dev, c.Target, "color");
             if ((t.Usage & TextureUsage.RenderTarget) == 0)
             {
                 throw new ArgumentException("attachment texture lacks TextureUsage.RenderTarget");
@@ -620,7 +649,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         var stencil = false;
         if (depth is { } d)
         {
-            var t = (VulkanTexture)d.Target;
+            var t = (VulkanTexture)GpuChecks.Use(_dev, d.Target, "depth");
             if ((t.Usage & TextureUsage.RenderTarget) == 0 || !VkMap.IsDepth(t.Format))
             {
                 throw new ArgumentException("depth attachment must be a depth texture with TextureUsage.RenderTarget");
@@ -748,7 +777,7 @@ internal sealed unsafe class VulkanRenderPass : GpuRenderPass
     public override void SetPipeline(GpuGraphicsPipeline pipeline)
     {
         Check();
-        var p = (VulkanGraphicsPipeline)pipeline;
+        var p = (VulkanGraphicsPipeline)GpuChecks.Use(Dev, pipeline, nameof(pipeline));
         _layout = p.Layout;
         Dev.Fns.vkCmdBindPipeline(_pass, VkPipelineBindPoint.Graphics, p.Handle);
     }
@@ -756,7 +785,7 @@ internal sealed unsafe class VulkanRenderPass : GpuRenderPass
     public override void SetBindGroup(uint setIndex, GpuBindGroup group, ReadOnlySpan<uint> dynamicOffsets)
     {
         Check();
-        var g = (VulkanBindGroup)group;
+        var g = (VulkanBindGroup)GpuChecks.Use(Dev, group, nameof(group));
         if (g.Set != setIndex)
         {
             throw new ArgumentException($"bind group was created for set {g.Set}, not {setIndex}", nameof(group));
@@ -784,14 +813,14 @@ internal sealed unsafe class VulkanRenderPass : GpuRenderPass
     void Indirect(GpuBuffer arguments, ulong offset, uint count, bool indexed)
     {
         Check();
-        var b = (VulkanBuffer)arguments;
+        var b = (VulkanBuffer)GpuChecks.Use(Dev, arguments, nameof(arguments));
         var stride = (uint)(indexed ? DrawIndexedIndirectArgs.Size : DrawIndirectArgs.Size);
         if ((b.Usage & BufferUsage.Indirect) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Indirect", nameof(arguments));
         }
 
-        if (offset % 4 != 0 || offset + (ulong)count * stride > b.Size)
+        if (offset % 4 != 0 || offset > b.Size || (ulong)count * stride > b.Size - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(offset), "indirect arguments must be 4-byte aligned and lie inside the buffer");
         }
@@ -822,7 +851,7 @@ internal sealed unsafe class VulkanRenderPass : GpuRenderPass
     public override void SetVertexBuffer(uint slot, GpuBuffer buffer, ulong offset = 0)
     {
         Check();
-        var b = (VulkanBuffer)buffer;
+        var b = (VulkanBuffer)GpuChecks.Use(Dev, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.Vertex) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Vertex", nameof(buffer));
@@ -836,7 +865,7 @@ internal sealed unsafe class VulkanRenderPass : GpuRenderPass
     public override void SetIndexBuffer(GpuBuffer buffer, IndexFormat format, ulong offset = 0)
     {
         Check();
-        var b = (VulkanBuffer)buffer;
+        var b = (VulkanBuffer)GpuChecks.Use(Dev, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.Index) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Index", nameof(buffer));
@@ -910,7 +939,7 @@ internal sealed unsafe class VulkanComputePass : GpuComputePass
     public override void SetPipeline(GpuComputePipeline pipeline)
     {
         Check();
-        var p = (VulkanComputePipeline)pipeline;
+        var p = (VulkanComputePipeline)GpuChecks.Use(_enc.Device, pipeline, nameof(pipeline));
         _layout = p.Layout;
         _enc.Device.Fns.vkCmdBindPipeline(_cb, VkPipelineBindPoint.Compute, p.Handle);
     }
@@ -925,13 +954,13 @@ internal sealed unsafe class VulkanComputePass : GpuComputePass
     {
         Check();
         _enc.NoteDispatch();
-        var b = (VulkanBuffer)arguments;
+        var b = (VulkanBuffer)GpuChecks.Use(_enc.Device, arguments, nameof(arguments));
         if ((b.Usage & BufferUsage.Indirect) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Indirect", nameof(arguments));
         }
 
-        if (offset % 4 != 0 || offset + DispatchIndirectArgs.Size > b.Size)
+        if (offset % 4 != 0 || offset > b.Size || DispatchIndirectArgs.Size > b.Size - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(offset), "indirect arguments must be 4-byte aligned and lie inside the buffer");
         }
@@ -951,7 +980,7 @@ internal sealed unsafe class VulkanComputePass : GpuComputePass
     public override void SetBindGroup(uint setIndex, GpuBindGroup group, ReadOnlySpan<uint> dynamicOffsets)
     {
         Check();
-        var g = (VulkanBindGroup)group;
+        var g = (VulkanBindGroup)GpuChecks.Use(_enc.Device, group, nameof(group));
         if (g.Set != setIndex || setIndex >= _bound.Length)
         {
             throw new ArgumentException($"bind group was created for set {g.Set}, not {setIndex} (or the set index is above 7)", nameof(group));
@@ -969,6 +998,8 @@ internal sealed unsafe class VulkanComputePass : GpuComputePass
     public override void Dispatch(uint x, uint y = 1, uint z = 1)
     {
         Check();
+        // The limits are per axis and checked on the host (VUID-vkCmdDispatch-groupCountX-00386, -groupCountY-00387, -groupCountZ-00388).
+        GpuChecks.DispatchCounts(_enc.Device, x, y, z);
         _enc.NoteDispatch();
         // Earlier dispatches may have written what this one reads; barriers go between dispatches, outside any render pass.
         foreach (var g in _bound)

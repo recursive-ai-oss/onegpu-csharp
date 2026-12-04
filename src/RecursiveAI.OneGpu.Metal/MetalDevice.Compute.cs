@@ -178,7 +178,9 @@ internal sealed unsafe partial class MetalDevice
             MaxWorkgroupSizeY = (uint)Math.Min(maxThreads.Height, uint.MaxValue),
             MaxWorkgroupSizeZ = (uint)Math.Min(maxThreads.Depth, uint.MaxValue),
             MaxWorkgroupInvocations = invocationLimit,
-            MaxWorkgroupCount = uint.MaxValue,
+            // Metal ends the process when a grid has more than 2^32-1 threads along an axis. With at most 1024 threads in a group, 2^22-1 groups
+            // per axis always fit, and no real kernel dispatches more.
+            MaxWorkgroupCount = (1u << 22) - 1,
             MaxWorkgroupMemoryBytes = (uint)Msg.UL(_device, Sel.maxThreadgroupMemoryLength),
             MaxStorageBufferBindingBytes = Msg.UL(_device, Sel.maxBufferLength),
             MaxBufferBytes = Msg.UL(_device, Sel.maxBufferLength),
@@ -195,16 +197,13 @@ internal sealed unsafe partial class MetalDevice
     public override ValueTask ReadBufferAsync(GpuBuffer buffer, ulong offset, Memory<byte> destination)
     {
         ThrowIfLost();
-        var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
+        var b = (MetalBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopySource", nameof(buffer));
         }
 
-        if (offset + (ulong)destination.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(destination), "read extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)destination.Length, nameof(destination), "read extends past the end of the buffer");
 
         if (destination.IsEmpty)
         {

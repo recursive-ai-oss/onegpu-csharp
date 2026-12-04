@@ -5,10 +5,11 @@ namespace RecursiveAI.OneGpu.Vulkan;
 internal sealed unsafe class VulkanBuffer : GpuBuffer, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkBuffer Handle;
     MemoryAllocation _alloc;
     public SyncState Sync;
-    bool _disposed;
 
     public VulkanBuffer(VulkanDevice dev, VkBuffer handle, MemoryAllocation alloc, in BufferDesc desc)
     {
@@ -22,9 +23,9 @@ internal sealed unsafe class VulkanBuffer : GpuBuffer, IRetirable
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -39,6 +40,8 @@ internal sealed unsafe class VulkanBuffer : GpuBuffer, IRetirable
 internal sealed unsafe class VulkanTexture : GpuTexture, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkImage Handle;
     public readonly VkImageView View;
     public readonly bool IsSwapchainImage;
@@ -47,7 +50,6 @@ internal sealed unsafe class VulkanTexture : GpuTexture, IRetirable
     MemoryAllocation _alloc;
     readonly List<(uint Mip, uint Layer, VkImageView View)> _views = [];
     readonly List<(TextureViewDesc Desc, VkImageView View)> _sampledViews = [];
-    bool _disposed;
 
     public VulkanTexture(VulkanDevice dev, VkImage handle, VkImageView view, MemoryAllocation alloc, in TextureDesc desc, bool swapchainImage)
     {
@@ -172,9 +174,9 @@ internal sealed unsafe class VulkanTexture : GpuTexture, IRetirable
 
     public override void Dispose()
     {
-        if (!_disposed && !IsSwapchainImage)
+        if (!IsDisposed && !IsSwapchainImage)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -212,8 +214,9 @@ internal sealed unsafe class VulkanTexture : GpuTexture, IRetirable
 internal sealed unsafe class VulkanSampler : GpuSampler, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkSampler Handle;
-    bool _disposed;
 
     public VulkanSampler(VulkanDevice dev, VkSampler handle)
     {
@@ -223,9 +226,9 @@ internal sealed unsafe class VulkanSampler : GpuSampler, IRetirable
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -236,8 +239,9 @@ internal sealed unsafe class VulkanSampler : GpuSampler, IRetirable
 internal sealed unsafe class VulkanShader : GpuShader, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkShaderModule Handle;
-    bool _disposed;
 
     /// <summary>The workgroup size in X the module fixes for its entry point; 0 when it is not known (graphics stages).</summary>
     public uint LocalSizeX { get; init; }
@@ -252,9 +256,9 @@ internal sealed unsafe class VulkanShader : GpuShader, IRetirable
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -265,12 +269,13 @@ internal sealed unsafe class VulkanShader : GpuShader, IRetirable
 internal sealed unsafe class VulkanPipelineLayout : GpuPipelineLayout, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkPipelineLayout Handle;
     public readonly VkDescriptorSetLayout[] SetLayouts;
     public readonly ResourceBinding[][] Sets;
     public readonly int[] DynamicCounts;
     public readonly PushConstantRange Push;
-    bool _disposed;
 
     public VulkanPipelineLayout(VulkanDevice dev, VkPipelineLayout handle, VkDescriptorSetLayout[] setLayouts, ResourceBinding[][] sets, PushConstantRange push)
     {
@@ -289,9 +294,9 @@ internal sealed unsafe class VulkanPipelineLayout : GpuPipelineLayout, IRetirabl
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -309,19 +314,27 @@ internal sealed unsafe class VulkanPipelineLayout : GpuPipelineLayout, IRetirabl
 /// <summary>What a bind group makes the GPU touch, so the encoder can insert barriers before the draw or dispatch.</summary>
 internal readonly record struct BoundUse(VulkanBuffer? Buffer, VulkanTexture? Texture, Use Use);
 
+/// <summary>A dynamic buffer binding of a bind group: the range a dynamic offset moves, kept so the offset can be checked when it is supplied.</summary>
+internal readonly record struct DynamicRange(uint Binding, VulkanBuffer Buffer, ulong Offset, ulong Size);
+
 internal sealed unsafe class VulkanBindGroup : GpuBindGroup, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkDescriptorSet Handle;
     public readonly int Pool;
     public readonly VulkanPipelineLayout Layout;
     public readonly uint Set;
     public readonly BoundUse[] Uses;
     public readonly int DynamicCount;
-    bool _disposed;
 
-    public VulkanBindGroup(VulkanDevice dev, VkDescriptorSet handle, int pool, VulkanPipelineLayout layout, uint setIndex, BoundUse[] uses)
+    /// <summary>The dynamic buffer bindings in binding-number order, which is the order dynamic offsets are given in.</summary>
+    public readonly DynamicRange[] Dynamics;
+
+    public VulkanBindGroup(VulkanDevice dev, VkDescriptorSet handle, int pool, VulkanPipelineLayout layout, uint setIndex, BoundUse[] uses, DynamicRange[] dynamics)
     {
+        Dynamics = dynamics;
         _dev = dev;
         Handle = handle;
         Pool = pool;
@@ -333,9 +346,9 @@ internal sealed unsafe class VulkanBindGroup : GpuBindGroup, IRetirable
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -346,9 +359,10 @@ internal sealed unsafe class VulkanBindGroup : GpuBindGroup, IRetirable
 internal sealed unsafe class VulkanGraphicsPipeline : GpuGraphicsPipeline, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkPipeline Handle;
     public readonly VulkanPipelineLayout Layout;
-    bool _disposed;
 
     public VulkanGraphicsPipeline(VulkanDevice dev, VkPipeline handle, VulkanPipelineLayout layout)
     {
@@ -359,9 +373,9 @@ internal sealed unsafe class VulkanGraphicsPipeline : GpuGraphicsPipeline, IReti
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -372,9 +386,10 @@ internal sealed unsafe class VulkanGraphicsPipeline : GpuGraphicsPipeline, IReti
 internal sealed unsafe class VulkanComputePipeline : GpuComputePipeline, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkPipeline Handle;
     public readonly VulkanPipelineLayout Layout;
-    bool _disposed;
 
     public VulkanComputePipeline(VulkanDevice dev, VkPipeline handle, VulkanPipelineLayout layout)
     {
@@ -385,9 +400,9 @@ internal sealed unsafe class VulkanComputePipeline : GpuComputePipeline, IRetira
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }
@@ -398,8 +413,9 @@ internal sealed unsafe class VulkanComputePipeline : GpuComputePipeline, IRetira
 internal sealed unsafe class VulkanTimestampSet : GpuTimestampSet, IRetirable
 {
     readonly VulkanDevice _dev;
+
+    internal override GpuDevice? OwnerDevice => _dev;
     public readonly VkQueryPool Handle;
-    bool _disposed;
 
     public VulkanTimestampSet(VulkanDevice dev, VkQueryPool handle, uint count)
     {
@@ -410,9 +426,9 @@ internal sealed unsafe class VulkanTimestampSet : GpuTimestampSet, IRetirable
 
     public override void Dispose()
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
-            _disposed = true;
+            MarkDisposed();
             _dev.Retire(this);
         }
     }

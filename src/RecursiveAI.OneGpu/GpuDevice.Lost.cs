@@ -119,10 +119,24 @@ public abstract partial class GpuDevice
         }
     }
 
-    /// <summary>Throws the stored loss, if any. Every method that needs the GPU calls this first.</summary>
+    volatile bool _disposedFlag;
+
+    /// <summary>Called by a backend's <c>Dispose</c> once it no longer lets the device be used; every later call is refused.</summary>
+    internal void MarkDisposed() => _disposedFlag = true;
+
+    /// <summary>True once the backend has started tearing the device down; objects released after that are left to the teardown.</summary>
+    internal bool IsDeviceDisposed => _disposedFlag;
+
+    /// <summary>Throws when the device was disposed, or the stored loss, if any. Every method that needs the GPU calls this first.</summary>
+    /// <exception cref="ObjectDisposedException">The device was disposed.</exception>
     /// <exception cref="GpuDeviceLostException">The device is lost.</exception>
     internal void ThrowIfLost()
     {
+        if (_disposedFlag)
+        {
+            throw new ObjectDisposedException(GetType().Name, "the device was disposed");
+        }
+
         if (_lostError is { } e)
         {
             throw e;

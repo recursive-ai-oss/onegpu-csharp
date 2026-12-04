@@ -53,6 +53,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     VkSemaphore _timeline;
     MemoryAllocator _memory = null!;
     bool _disposed;
+    uint _minUniformAlignment = 1;
     bool _anisotropy;
     float _maxAnisotropy;
     internal bool HasSwapchainExtension;
@@ -392,7 +393,9 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         _maxPushConstants = Math.Min(props.limits.maxPushConstantsSize, MaxPushConstantBytes);
         VkPhysicalDeviceMemoryProperties mem;
         _instanceFns.vkGetPhysicalDeviceMemoryProperties(_physical, &mem);
-        _memory = new MemoryAllocator(this, mem, props.limits.bufferImageGranularity);
+        _minUniformAlignment = (uint)Math.Min(props.limits.minUniformBufferOffsetAlignment, 256UL);
+        _memory = new MemoryAllocator(this, mem, props.limits.bufferImageGranularity, _caps.Compute.MaxBufferBytes);
+        _caps = _caps with { Compute = _caps.Compute with { MaxBufferBytes = _memory.LargestAllocation } };
     }
 
     internal void Check(VkResult r, string call)
@@ -494,7 +497,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     /// <summary>Queues an object for destruction once every submission made so far (and the next one) has finished.</summary>
     internal void Retire(IRetirable item)
     {
-        if (_disposed)
+        if (_disposed || IsDeviceDisposed)
         {
             return;
         }
@@ -670,8 +673,9 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     public override void Submit(GpuCommandEncoder commands)
     {
         ThrowIfLost();
+        ArgumentNullException.ThrowIfNull(commands);
         var enc = (VulkanEncoder)commands;
-        if (enc.Device != this)
+        if (!ReferenceEquals(enc.Device, this))
         {
             throw new ArgumentException("encoder belongs to another device", nameof(commands));
         }
@@ -979,16 +983,13 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     public override void WriteBuffer(GpuBuffer buffer, ulong offset, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var b = (VulkanBuffer)buffer;
+        var b = (VulkanBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopyDestination", nameof(buffer));
         }
 
-        if (offset + (ulong)data.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(data), "write extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)data.Length, nameof(data), "write extends past the end of the buffer");
 
         if (data.IsEmpty)
         {
@@ -1003,7 +1004,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     public override void WriteTexture(GpuTexture texture, uint mipLevel, uint layer, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var t = (VulkanTexture)texture;
+        var t = (VulkanTexture)GpuChecks.Use(this, texture, nameof(texture));
         ValidateSubresource(t, mipLevel, layer);
         var region = new TextureRegion(mipLevel, layer, 0, 0, 0, Math.Max(t.Width >> (int)mipLevel, 1), Math.Max(t.Height >> (int)mipLevel, 1), Math.Max(t.Depth >> (int)mipLevel, 1));
         WriteTexture(texture, region, data);
@@ -1012,7 +1013,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     public override void WriteTexture(GpuTexture texture, in TextureRegion region, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var t = (VulkanTexture)texture;
+        var t = (VulkanTexture)GpuChecks.Use(this, texture, nameof(texture));
         if ((t.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("texture was not created with TextureUsage.CopyDestination", nameof(texture));
@@ -1055,16 +1056,13 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     public override void ReadBuffer(GpuBuffer buffer, ulong offset, Span<byte> destination)
     {
         ThrowIfLost();
-        var b = (VulkanBuffer)buffer;
+        var b = (VulkanBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopySource", nameof(buffer));
         }
 
-        if (offset + (ulong)destination.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(destination), "read extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)destination.Length, nameof(destination), "read extends past the end of the buffer");
 
         if (destination.IsEmpty)
         {
@@ -1080,7 +1078,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     public override void ReadTexture(GpuTexture texture, uint mipLevel, uint layer, Span<byte> destination)
     {
         ThrowIfLost();
-        var t = (VulkanTexture)texture;
+        var t = (VulkanTexture)GpuChecks.Use(this, texture, nameof(texture));
         if ((t.Usage & TextureUsage.CopySource) == 0)
         {
             throw new ArgumentException("texture was not created with TextureUsage.CopySource", nameof(texture));
@@ -1147,16 +1145,65 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
         StopReadbackWaiter();
 
-        // A device that was given up on because the GPU stopped making progress may still have a stuck queue, and a driver can block while
-        // it destroys objects that queue uses. Dispose must not wait for the GPU, so that teardown runs on a background thread and Dispose
-        // returns; if the GPU never comes back the thread simply never finishes.
-        if (IsLost && LostError!.Reason == GpuDeviceLostReason.NoProgress && !GpuHasFinished())
+        // Objects the GPU is still using are never destroyed. After a loss the queue may still be running the last submission (a simulated
+        // loss, or a hang the no-progress limit gave up on): wait for it for at most the no-progress limit, and when it has not finished by
+        // then leave the teardown to a background thread that waits for it, so Dispose itself never blocks for longer than that bound.
+        // A real VK_ERROR_DEVICE_LOST makes the wait return at once, because the driver has already dropped the work.
+        if (IsLost && !GpuHasFinished())
         {
-            new Thread(Teardown) { IsBackground = true, Name = "onegpu teardown" }.Start();
-            return;
+            var bound = LostError!.Reason == GpuDeviceLostReason.NoProgress ? TimeSpan.Zero
+                : _lostTimeout == Timeout.InfiniteTimeSpan ? DefaultLostTimeout : _lostTimeout;
+            if (!WaitForQueue(bound))
+            {
+                MarkDisposed();
+                new Thread(() =>
+                {
+                    WaitForQueue(Timeout.InfiniteTimeSpan);
+                    Teardown();
+                }) { IsBackground = true, Name = "onegpu teardown" }.Start();
+                return;
+            }
         }
 
+        // Swapchains go while the device still answers; they wait for presentation themselves.
+        foreach (var sc in _swapchains.ToArray())
+        {
+            sc.Dispose();
+        }
+
+        MarkDisposed();
         Teardown();
+    }
+
+    /// <summary>
+    /// Waits, after a loss, until the last submission has finished or the driver reports the device gone (nothing is running then). Does not
+    /// declare anything lost and does not look at the loss flag. Returns false when <paramref name="bound"/> passed first.
+    /// </summary>
+    bool WaitForQueue(TimeSpan bound)
+    {
+        if (_device.Value == 0 || _timeline.Value == 0)
+        {
+            return true;
+        }
+
+        var sem = _timeline;
+        var value = _serial;
+        var start = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            var wi = new VkSemaphoreWaitInfo { semaphoreCount = 1, pSemaphores = &sem, pValues = &value };
+            var r = _deviceFns.vkWaitSemaphores(_device, &wi, (ulong)(WaitSliceMs * 1_000_000));
+            if (r != VkResult.Timeout)
+            {
+                // Success: finished. Anything else (device lost, out of memory): the driver will not run it.
+                return true;
+            }
+
+            if (bound != Timeout.InfiniteTimeSpan && Stopwatch.GetElapsedTime(start) >= bound)
+            {
+                return false;
+            }
+        }
     }
 
     bool GpuHasFinished()
