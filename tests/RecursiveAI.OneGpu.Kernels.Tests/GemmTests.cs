@@ -213,8 +213,18 @@ public sealed class GemmTests
         var cc = f.Device.Capabilities.Compute;
         if (cc.CooperativeMatrix && (cc.ShaderFeatures & Shaders.GemmCoopF16.GemmCoop.Layout.RequiredFeatures) == Shaders.GemmCoopF16.GemmCoop.Layout.RequiredFeatures && cc.FullSubgroups)
         {
-            f.Device.CreateComputeKernel(CoopSource(), "matrix kernel", cc.SubgroupMinSize <= 32 && 32 <= cc.SubgroupMaxSize && (cc.SubgroupSizeControl || cc.SubgroupMinSize == cc.SubgroupMaxSize) ? 32u : 0u).Dispose();
-            Report($"MATRIXKERNEL\t{f.Device.Adapter.Name}\t{f.Device.Backend}\tcreated");
+            // A device can list the extension and still not the 16x16 shapes this kernel declares (some software drivers list only 8x8):
+            // the shader is then refused up front, naming the shape.
+            try
+            {
+                f.Device.CreateComputeKernel(CoopSource(), "matrix kernel", cc.SubgroupMinSize <= 32 && 32 <= cc.SubgroupMaxSize && (cc.SubgroupSizeControl || cc.SubgroupMinSize == cc.SubgroupMaxSize) ? 32u : 0u).Dispose();
+                Report($"MATRIXKERNEL\t{f.Device.Adapter.Name}\t{f.Device.Backend}\tcreated");
+            }
+            catch (GpuUnsupportedException shape) when (shape.Capability == "CooperativeMatrixShape")
+            {
+                Report($"MATRIXKERNEL\t{f.Device.Adapter.Name}\t{f.Device.Backend}\ttyped error on {shape.Capability}: {shape.Expected}");
+            }
+
             return;
         }
 
