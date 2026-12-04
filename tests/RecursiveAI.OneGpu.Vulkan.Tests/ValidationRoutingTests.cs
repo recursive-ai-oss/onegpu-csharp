@@ -20,60 +20,57 @@ public sealed class ValidationRoutingTests
     }
 
     [Fact]
-    public void ALeakedBufferIsReportedToItsOwnDeviceOnly()
+    public void ABufferNeverDisposedIsDestroyedWithItsDeviceAndItsLaterDisposeDoesNothing()
     {
         var a = Create();
         var b = Create();
-        try
-        {
-            // A buffer that is never disposed: the layer lists it when its device is destroyed.
-            var leaked = a.CreateBuffer<uint>(64);
-            using var fine = b.CreateBuffer<uint>(64);
-            a.WaitIdle();
-            b.WaitIdle();
-            Assert.Empty(a.TakeValidationMessages());
-            Assert.Empty(b.TakeValidationMessages());
+        var held = a.CreateBuffer<uint>(64);
+        using var fine = b.CreateBuffer<uint>(64);
+        a.WaitIdle();
 
-            a.Dispose();
-            var report = a.TakeValidationMessages();
-            Assert.NotEmpty(report);
-            Console.WriteLine("leak report: " + string.Join(" | ", report).Replace("\n", " "));
-            Assert.Contains(report, m => m.Contains("Buffer", StringComparison.OrdinalIgnoreCase) || m.Contains("leak", StringComparison.OrdinalIgnoreCase));
-
-            // B was alive while A was destroyed and must not have been told about it.
-            Assert.Empty(b.TakeValidationMessages());
-            GC.KeepAlive(leaked);
-
-            // And the other way round: B's own clean teardown reports nothing, to anyone.
-            b.WaitIdle();
-        }
-        finally
-        {
-            a.Dispose();
-        }
-
-        // Disposing B without its buffer outliving it is clean.
+        // Device teardown destroys what the caller left behind, in order, so the layer has nothing to report.
+        a.Dispose();
+        Assert.Empty(a.TakeValidationMessages());
+        Assert.Empty(b.TakeValidationMessages());
+        held.Dispose();
+        held.Dispose();
+        Assert.Empty(a.TakeValidationMessages());
+        Assert.Empty(b.TakeValidationMessages());
         b.Dispose();
         Assert.Empty(b.TakeValidationMessages());
     }
 
     [Fact]
-    public void TwoLiveDevicesEachReportTheirOwnLeak()
+    public void DevicesDisposedWithLiveBuffersGiveTheirMemoryBack()
+    {
+        // Each cycle leaves a large buffer undisposed; if teardown kept the device alive, device memory would run out within the loop.
+        var probe = Create();
+        var size = Math.Min(1UL << 30, probe.Capabilities.Compute.MaxBufferBytes / 2);
+        probe.Dispose();
+        for (var i = 0; i < 50; i++)
+        {
+            var d = Create();
+            var big = d.CreateBuffer(new BufferDesc(size, BufferUsage.Storage | BufferUsage.CopyDestination));
+            using var small = d.CreateBuffer<uint>(256);
+            d.WaitIdle();
+            d.Dispose();
+            Assert.Empty(d.TakeValidationMessages());
+            big.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TwoDevicesDisposedBeforeTheirBuffersEndCleanInAnyOrder()
     {
         var a = Create();
         var b = Create();
-        var leakedA = a.CreateBuffer<uint>(64);
-        var leakedB = b.CreateBuffer<uint>(128);
+        var bufferA = a.CreateBuffer<uint>(64);
+        var bufferB = b.CreateBuffer<uint>(128);
         b.Dispose();
-        var fromB = b.TakeValidationMessages();
         a.Dispose();
-        var fromA = a.TakeValidationMessages();
-        GC.KeepAlive(leakedA);
-        GC.KeepAlive(leakedB);
-        Assert.NotEmpty(fromA);
-        Assert.NotEmpty(fromB);
-
-        // Each report names its own device's leak only: one buffer each.
-        Assert.DoesNotContain(fromA, m => fromB.Contains(m));
+        bufferA.Dispose();
+        bufferB.Dispose();
+        Assert.Empty(a.TakeValidationMessages());
+        Assert.Empty(b.TakeValidationMessages());
     }
 }

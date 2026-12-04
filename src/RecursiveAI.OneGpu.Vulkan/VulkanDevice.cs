@@ -52,7 +52,6 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     VkQueue _queue;
     VkSemaphore _timeline;
     MemoryAllocator _memory = null!;
-    bool _disposed;
     uint _minUniformAlignment = 1;
     bool _anisotropy;
     float _maxAnisotropy;
@@ -497,12 +496,53 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     /// <summary>Queues an object for destruction once every submission made so far (and the next one) has finished.</summary>
     internal void Retire(IRetirable item)
     {
-        if (_disposed || IsDeviceDisposed)
+        if (IsDeviceDisposed)
         {
+            // Device teardown destroys every object that is still alive; a later Dispose of one has nothing left to do.
             return;
         }
 
         _retired.Add((_serial + 1, item));
+    }
+
+    readonly object _childrenLock = new();
+    readonly HashSet<IRetirable> _children = [];
+
+    /// <summary>Registers an object that must be destroyed before the device is (by its owner, or by device teardown).</summary>
+    internal T Track<T>(T item) where T : IRetirable
+    {
+        lock (_childrenLock)
+        {
+            _children.Add(item);
+        }
+
+        return item;
+    }
+
+    /// <summary>Destroys <paramref name="item"/> unless teardown already did.</summary>
+    void Destroyed(IRetirable item)
+    {
+        lock (_childrenLock)
+        {
+            if (_children.Remove(item))
+            {
+                item.DestroyNow();
+            }
+        }
+    }
+
+    /// <summary>Destroys every object the caller never disposed. Runs only once the GPU is idle, before the device goes.</summary>
+    void DestroyRemainingChildren()
+    {
+        lock (_childrenLock)
+        {
+            foreach (var item in _children)
+            {
+                item.DestroyNow();
+            }
+
+            _children.Clear();
+        }
     }
 
     /// <summary>Reads the timeline, then releases what the GPU has finished with.</summary>
@@ -521,7 +561,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         var n = 0;
         while (n < _retired.Count && _retired[n].Serial <= v)
         {
-            _retired[n].Item.DestroyNow();
+            Destroyed(_retired[n].Item);
             n++;
         }
 
@@ -1224,14 +1264,12 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             sc.Dispose();
         }
 
-        _disposed = true;
         foreach (var (_, item) in _retired)
         {
-            item.DestroyNow();
+            Destroyed(item);
         }
 
         _retired.Clear();
-        DestroyDescriptorPools();
         foreach (var (_, e) in _inflight)
         {
             e.Destroy();
@@ -1294,6 +1332,15 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             _submitScratch = 0;
         }
 
+        // Objects the caller never disposed go now, while the device is still there and the GPU is idle, so that every destroy happens in
+        // spec order and the memory comes back. A later Dispose of one of them does nothing.
+        DestroyRemainingChildren();
+        DestroyDevice();
+    }
+
+    void DestroyDevice()
+    {
+        DestroyDescriptorPools();
         if (_device.Value != 0)
         {
             if (_timeline.Value != 0)

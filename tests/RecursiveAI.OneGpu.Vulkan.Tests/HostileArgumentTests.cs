@@ -307,6 +307,45 @@ public sealed class HostileArgumentTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ObjectsDisposedAfterTheDeviceKeepItAliveUntilTheLastIsGone(bool letItFinishFirst)
+    {
+        // The device is disposed first (after a simulated loss, with a kernel still running), the buffer, bind group and kernel after it.
+        // The driver device must outlive all of them: destroying it earlier is a validation error (objects still alive at vkDestroyDevice).
+        var d = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
+        var kernel = SpinKernel(d);
+        var result = d.CreateBuffer<float>(64);
+        var group = kernel.CreateBindGroup(d, 0, [BindGroupEntry.ForBuffer(0, result.Buffer)]);
+        Submit(d, kernel, group, 1 << 22);
+        d.WaitIdle();
+        var sw = Stopwatch.StartNew();
+        Submit(d, kernel, group, 1 << 22);
+        d.WaitIdle();
+        var iterations = (uint)Math.Min(4_000_000_000.0, (1 << 22) * 600.0 / Math.Max(sw.Elapsed.TotalMilliseconds, 0.05));
+        Submit(d, kernel, group, iterations);
+        d.SimulateLoss();
+        if (letItFinishFirst)
+        {
+            Thread.Sleep(1500);
+        }
+
+        d.Dispose();
+        Assert.Empty(d.TakeValidationMessages());
+        group.Dispose();
+        result.Dispose();
+        kernel.Dispose();
+        if (!letItFinishFirst)
+        {
+            // The teardown thread waits for the kernel, then frees what was released meanwhile and the device last.
+            Thread.Sleep(3000);
+        }
+
+        var messages = d.TakeValidationMessages();
+        Assert.True(messages.Length == 0, "validation layer reported:\n" + string.Join("\n", messages));
+    }
+
     static void Submit(GpuDevice d, GpuComputeKernel kernel, GpuBindGroup group, uint iterations)
     {
         var enc = d.BeginCommands();

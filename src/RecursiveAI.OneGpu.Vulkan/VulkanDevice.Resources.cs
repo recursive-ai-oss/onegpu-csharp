@@ -40,7 +40,7 @@ internal sealed unsafe partial class VulkanDevice
         }
 
         Check(Fns.vkBindBufferMemory(Handle, buf, alloc.Memory, alloc.Offset), "vkBindBufferMemory");
-        return new VulkanBuffer(this, buf, alloc, desc);
+        return Track(new VulkanBuffer(this, buf, alloc, desc));
     }
 
     public override GpuTexture CreateTexture(in TextureDesc desc)
@@ -175,7 +175,7 @@ internal sealed unsafe partial class VulkanDevice
         // Copy-only textures have no shader or attachment use, and Vulkan rejects views of such images.
         var needsView = (usage & (VkImageUsageFlagBits.Sampled | VkImageUsageFlagBits.Storage | VkImageUsageFlagBits.ColorAttachment | VkImageUsageFlagBits.DepthStencilAttachment)) != 0;
         var view = needsView ? CreateView(image, desc.Format, aspect, desc.MipLevels, desc.ArrayLayers, desc.Dimension) : default;
-        return new VulkanTexture(this, image, view, alloc, desc, false);
+        return Track(new VulkanTexture(this, image, view, alloc, desc, false));
     }
 
     /// <summary>
@@ -253,7 +253,7 @@ internal sealed unsafe partial class VulkanDevice
         VkSampler s;
         Check(Fns.vkCreateSampler(Handle, &ci, null, &s), "vkCreateSampler");
         Own(VkObjectType.Sampler, (ulong)s.Value);
-        return new VulkanSampler(this, s);
+        return Track(new VulkanSampler(this, s));
     }
 
     public override GpuShader CreateShader(ShaderStage stage, ReadOnlySpan<byte> spirv, string entryPoint)
@@ -285,7 +285,7 @@ internal sealed unsafe partial class VulkanDevice
         VkShaderModule m;
         Check(Fns.vkCreateShaderModule(Handle, &ci, null, &m), "vkCreateShaderModule");
         Own(VkObjectType.ShaderModule, (ulong)m.Value);
-        return new VulkanShader(this, m, stage, entryPoint) { LocalSizeX = entry.LocalSizeX };
+        return Track(new VulkanShader(this, m, stage, entryPoint) { LocalSizeX = entry.LocalSizeX });
     }
 
     public override GpuPipelineLayout CreatePipelineLayout(ReadOnlySpan<ResourceBinding> bindings) => CreatePipelineLayout(bindings, default(PushConstantRange));
@@ -379,7 +379,7 @@ internal sealed unsafe partial class VulkanDevice
             VkPipelineLayout layout;
             Check(Fns.vkCreatePipelineLayout(Handle, &pl, null, &layout), "vkCreatePipelineLayout");
             Own(VkObjectType.PipelineLayout, (ulong)layout.Value);
-            return new VulkanPipelineLayout(this, layout, layouts, result, pushConstants);
+            return Track(new VulkanPipelineLayout(this, layout, layouts, result, pushConstants));
         }
         catch
         {
@@ -611,7 +611,7 @@ internal sealed unsafe partial class VulkanDevice
         }
 
         dynamics.Sort((a, b) => a.Binding.CompareTo(b.Binding));
-        return new VulkanBindGroup(this, dset, pool, pl, setIndex, uses.ToArray(), dynamics.ToArray());
+        return Track(new VulkanBindGroup(this, dset, pool, pl, setIndex, uses.ToArray(), dynamics.ToArray()));
     }
 
     static T ElementOf<T>(IReadOnlyList<T>? list, int index, uint declared, uint binding, string member)
@@ -783,7 +783,7 @@ internal sealed unsafe partial class VulkanDevice
         VkPipeline pipe;
         Check(Fns.vkCreateGraphicsPipelines(Handle, default, 1, &ci, null, &pipe), "vkCreateGraphicsPipelines");
         Own(VkObjectType.Pipeline, (ulong)pipe.Value);
-        return new VulkanGraphicsPipeline(this, pipe, layout);
+        return Track(new VulkanGraphicsPipeline(this, pipe, layout));
     }
 
     public override GpuComputePipeline CreateComputePipeline(ComputePipelineDesc desc)
@@ -826,7 +826,7 @@ internal sealed unsafe partial class VulkanDevice
         VkPipeline pipe;
         Check(Fns.vkCreateComputePipelines(Handle, default, 1, &ci, null, &pipe), "vkCreateComputePipelines");
         Own(VkObjectType.Pipeline, (ulong)pipe.Value);
-        return new VulkanComputePipeline(this, pipe, layout);
+        return Track(new VulkanComputePipeline(this, pipe, layout));
     }
 
     // ---- timestamps ----
@@ -851,7 +851,7 @@ internal sealed unsafe partial class VulkanDevice
 
         // Queries must be reset before the first read.
         Fns.vkResetQueryPool(Handle, pool, 0, count);
-        return new VulkanTimestampSet(this, pool, count);
+        return Track(new VulkanTimestampSet(this, pool, count));
     }
 
     public override bool TryReadTimestamps(GpuTimestampSet timestamps, uint first, Span<ulong> nanoseconds)

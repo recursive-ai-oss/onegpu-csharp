@@ -190,7 +190,7 @@ A device given up on with `NoProgress`, or flagged lost by `SimulateLoss`, may s
 pipeline or descriptor set that work uses is undefined (VUID-vkDestroyBuffer-buffer-00922 and its kin). So `Dispose` first looks at the timeline
 semaphore: when the last submission has finished, or the driver answers with an error (the device is gone and runs nothing), it tears down at once.
 Otherwise it waits for that submission for at most the no-progress limit (10 s when the limit is off), and if it is still running it returns and leaves
-the destruction to a background thread that waits for the submission and then destroys the objects; if the GPU never comes back that thread never
+the destruction to a background thread that waits for the submission and then destroys the objects and, last, the device; if the GPU never comes back that thread never
 ends and the objects are leaked rather than freed in use. A device that was `NoProgress`-lost skips the foreground wait, since that limit has already passed.
 
 **Metal.** A command buffer that finishes with `MTLCommandBufferError` `deviceRemoved` (11) or `accessRevoked` (4) makes the device lost
@@ -231,9 +231,10 @@ the Vulkan backend records which device created each object and sends a message 
 while a `VkDevice` is created or destroyed go to that device. Two devices alive at once never see each other's messages. A message that
 names no object any device owns goes to every live device, because dropping it would hide a real problem.
 
-Call `TakeValidationMessages` again after `Dispose`: destroying a Vulkan device is where the layer lists the objects that were never
-disposed (`vkDestroyDevice(): ... has N leaked objects`), and the Metal backend adds a line when buffers were still alive. The test
-fixtures do this, so every suite also checks for leaks. A command encoder that was begun and never submitted does not leak: the device
+Call `TakeValidationMessages` again after `Dispose` to see what the layer said while the device was destroyed. `Dispose` first destroys every
+buffer, texture, pipeline and bind group the caller never disposed (once the GPU is idle), then the device, so the layer has no leaked objects to
+list and the memory comes back; disposing one of those objects later does nothing. On Metal a line is added when buffers were still alive.
+The test fixtures read the messages after `Dispose` so every suite checks the layer stayed quiet. A command encoder that was begun and never submitted does not leak: the device
 destroys every encoder it made. On Metal an encoder makes its command buffer when it first records something, and the queue blocks the caller at
 about 64 buffers that were made and not committed, so the backend allows 48 such recordings at once and throws `GpuUnsupportedException`
 (`Capability` `OpenEncoders`) for the next; begun-but-empty encoders do not count.
