@@ -15,6 +15,18 @@ internal struct NSRange
     }
 }
 
+/// <summary>Argument checks for the Metal backend's own objects.</summary>
+internal static class MetalChecks
+{
+    /// <summary>Refuses null, disposed, foreign-device and foreign-backend objects, and returns the object as its Metal type.</summary>
+    internal static T Use<T>(GpuDevice device, GpuObject? item, string parameter)
+        where T : GpuObject
+    {
+        var o = GpuChecks.Use(device, item, parameter);
+        return o as T ?? throw new ArgumentException($"{parameter} belongs to another backend", parameter);
+    }
+}
+
 internal sealed class MetalBuffer : GpuBuffer
 {
     readonly MetalDevice? _owner;
@@ -47,6 +59,11 @@ internal sealed class MetalBuffer : GpuBuffer
 
 internal sealed class MetalTexture : GpuTexture
 {
+    /// <summary>The device that made this object.</summary>
+    internal MetalDevice? Owner { get; init; }
+
+    internal override GpuDevice? OwnerDevice => Owner;
+
     public nint Handle;
     readonly bool _owned;
     readonly List<(TextureViewDesc Desc, nint View)> _views = [];
@@ -138,6 +155,7 @@ internal sealed class MetalTexture : GpuTexture
 
     public override void Dispose()
     {
+        MarkDisposed();
         foreach (var (_, v) in _views)
         {
             Objc.objc_release(v);
@@ -157,11 +175,20 @@ internal sealed class MetalTexture : GpuTexture
 
 internal sealed class MetalSampler : GpuSampler
 {
+    /// <summary>The device that made this object.</summary>
+    internal MetalDevice? Owner { get; init; }
+
+    internal override GpuDevice? OwnerDevice => Owner;
+
     public nint Handle;
 
     public MetalSampler(nint handle) => Handle = handle;
 
-    public override void Dispose() => Objc.Release(ref Handle);
+    public override void Dispose()
+    {
+        MarkDisposed();
+        Objc.Release(ref Handle);
+    }
 }
 
 /// <summary>Where an entry point's resources sit in each Metal argument table, found by (set, binding).</summary>
@@ -191,6 +218,11 @@ internal sealed class SlotTable
 
 internal sealed class MetalShader : GpuShader
 {
+    /// <summary>The device that made this object.</summary>
+    internal MetalDevice? Owner { get; init; }
+
+    internal override GpuDevice? OwnerDevice => Owner;
+
     public nint Library, Function;
     public readonly SlotTable Slots;
     public readonly (uint X, uint Y, uint Z) GroupSize;
@@ -211,6 +243,7 @@ internal sealed class MetalShader : GpuShader
 
     public override void Dispose()
     {
+        MarkDisposed();
         Objc.Release(ref Function);
         Objc.Release(ref Library);
     }
@@ -218,6 +251,11 @@ internal sealed class MetalShader : GpuShader
 
 internal sealed class MetalPipelineLayout : GpuPipelineLayout
 {
+    /// <summary>The device that made this object.</summary>
+    internal MetalDevice? Owner { get; init; }
+
+    internal override GpuDevice? OwnerDevice => Owner;
+
     public readonly ResourceBinding[][] Sets;
     public readonly PushConstantRange Push;
 
@@ -228,9 +266,7 @@ internal sealed class MetalPipelineLayout : GpuPipelineLayout
         SetCount = sets.Length;
     }
 
-    public override void Dispose()
-    {
-    }
+    public override void Dispose() => MarkDisposed();
 }
 
 /// <summary>One binding of a bind group: the Metal objects (with offsets for buffers) behind it.</summary>
@@ -250,6 +286,11 @@ internal struct BoundBinding
 
 internal sealed class MetalBindGroup : GpuBindGroup
 {
+    /// <summary>The device that made this object.</summary>
+    internal MetalDevice? Owner { get; init; }
+
+    internal override GpuDevice? OwnerDevice => Owner;
+
     public readonly MetalPipelineLayout Layout;
     public readonly uint Set;
     public readonly BoundBinding[] Bindings;
@@ -285,6 +326,11 @@ internal sealed class MetalBindGroup : GpuBindGroup
 
 internal sealed class MetalGraphicsPipeline : GpuGraphicsPipeline
 {
+    /// <summary>The device that made this object.</summary>
+    internal MetalDevice? Owner { get; init; }
+
+    internal override GpuDevice? OwnerDevice => Owner;
+
     public nint State, DepthState;
     public MetalPipelineLayout Layout = null!;
     public SlotTable VertexSlots = null!;
@@ -296,6 +342,7 @@ internal sealed class MetalGraphicsPipeline : GpuGraphicsPipeline
 
     public override void Dispose()
     {
+        MarkDisposed();
         Objc.Release(ref State);
         Objc.Release(ref DepthState);
     }
@@ -303,6 +350,11 @@ internal sealed class MetalGraphicsPipeline : GpuGraphicsPipeline
 
 internal sealed class MetalComputePipeline : GpuComputePipeline
 {
+    /// <summary>The device that made this object.</summary>
+    internal MetalDevice? Owner { get; init; }
+
+    internal override GpuDevice? OwnerDevice => Owner;
+
     public MetalComputePipeline(string? label) => Label = label;
 
     public nint State;
@@ -313,7 +365,11 @@ internal sealed class MetalComputePipeline : GpuComputePipeline
 
     public override uint ReportedWorkgroupMemoryBytes => State == 0 ? 0 : (uint)Msg.UL(State, Sel.staticThreadgroupMemoryLength);
 
-    public override void Dispose() => Objc.Release(ref State);
+    public override void Dispose()
+    {
+        MarkDisposed();
+        Objc.Release(ref State);
+    }
 }
 
 /// <summary>A counter sample buffer holding GPU timestamps, plus what the host needs to know about them: which are written and when the writer finishes.</summary>

@@ -300,7 +300,8 @@ public sealed class HostileArgumentTests
         d.Dispose();
         messages = [.. messages, .. d.TakeValidationMessages()];
         Assert.True(messages.Length == 0, "validation layer reported:\n" + string.Join("\n", messages));
-        if (!letItFinishFirst)
+        // Metal's command buffers retain the resources they use, so Dispose has nothing to wait for there.
+        if (!letItFinishFirst && d.Backend == GpuBackend.Vulkan)
         {
             Assert.True(sw.Elapsed > TimeSpan.FromMilliseconds(300), $"Dispose returned after {sw.Elapsed}, before the submission could have finished");
         }

@@ -400,7 +400,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void WriteTexture(GpuTexture texture, uint mipLevel, uint layer, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(this, texture, nameof(texture));
         ValidateSubresource(t, mipLevel, layer);
         var region = new TextureRegion(mipLevel, layer, 0, 0, 0, Math.Max(t.Width >> (int)mipLevel, 1), Math.Max(t.Height >> (int)mipLevel, 1), Math.Max(t.Depth >> (int)mipLevel, 1));
         WriteTexture(texture, region, data);
@@ -410,7 +410,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void WriteTexture(GpuTexture texture, in TextureRegion region, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(this, texture, nameof(texture));
         if ((t.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("texture was not created with TextureUsage.CopyDestination", nameof(texture));
@@ -537,7 +537,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void ReadTexture(GpuTexture texture, uint mipLevel, uint layer, Span<byte> destination)
     {
         ThrowIfLost();
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(this, texture, nameof(texture));
         if ((t.Usage & TextureUsage.CopySource) == 0)
         {
             throw new ArgumentException("texture was not created with TextureUsage.CopySource", nameof(texture));

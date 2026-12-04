@@ -215,7 +215,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         for (var i = 0; i < colors.Length; i++)
         {
             var c = colors[i];
-            var t = c.Target as MetalTexture ?? throw new ArgumentException("attachment belongs to another backend");
+            var t = MetalChecks.Use<MetalTexture>(_dev, c.Target, "attachment");
             if ((t.Usage & TextureUsage.RenderTarget) == 0)
             {
                 throw new ArgumentException("attachment texture lacks TextureUsage.RenderTarget");
@@ -233,7 +233,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
             Msg.Void(ca, Sel.setLoadAction_, MetalMap.Load(c.Load));
             if (c.Resolve is { } resolve)
             {
-                var r = resolve as MetalTexture ?? throw new ArgumentException("attachment belongs to another backend");
+                var r = MetalChecks.Use<MetalTexture>(_dev, resolve, "attachment");
                 if (t.SampleCount <= 1 || r.SampleCount != 1)
                 {
                     throw new ArgumentException("Resolve needs a multisampled Target and a single-sample Resolve texture");
@@ -255,7 +255,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
 
         if (depth is { } d)
         {
-            var t = d.Target as MetalTexture ?? throw new ArgumentException("attachment belongs to another backend");
+            var t = MetalChecks.Use<MetalTexture>(_dev, d.Target, "attachment");
             if (!MetalMap.IsDepth(t.Format) || (t.Usage & TextureUsage.RenderTarget) == 0)
             {
                 throw new ArgumentException("depth attachment must be a depth texture with TextureUsage.RenderTarget");
@@ -392,7 +392,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void CopyTextureToBuffer(GpuTexture source, uint mipLevel, uint layer, GpuBuffer destination, ulong destinationOffset)
     {
-        var t = source as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(source));
+        var t = MetalChecks.Use<MetalTexture>(_dev, source, nameof(source));
         var b = (MetalBuffer)GpuChecks.Use(_dev, destination, nameof(destination));
         if ((t.Usage & TextureUsage.CopySource) == 0 || (b.Usage & BufferUsage.CopyDestination) == 0)
         {
@@ -414,7 +414,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     public override void CopyBufferToTexture(GpuBuffer source, ulong sourceOffset, GpuTexture destination, uint mipLevel, uint layer)
     {
         var b = (MetalBuffer)GpuChecks.Use(_dev, source, nameof(source));
-        var t = destination as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(destination));
+        var t = MetalChecks.Use<MetalTexture>(_dev, destination, nameof(destination));
         if ((b.Usage & BufferUsage.CopySource) == 0 || (t.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("the buffer needs CopySource and the texture CopyDestination");
@@ -436,8 +436,8 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void CopyTexture(GpuTexture source, GpuTexture destination)
     {
-        var s = source as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(source));
-        var d = destination as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(destination));
+        var s = MetalChecks.Use<MetalTexture>(_dev, source, nameof(source));
+        var d = MetalChecks.Use<MetalTexture>(_dev, destination, nameof(destination));
         if ((s.Usage & TextureUsage.CopySource) == 0 || (d.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("textures need CopySource on the source and CopyDestination on the destination texture");
@@ -456,7 +456,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void GenerateMips(GpuTexture texture)
     {
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(_dev, texture, nameof(texture));
         if (MetalMap.IsDepth(t.Format))
         {
             throw new ArgumentException("depth textures cannot generate mips", nameof(texture));
@@ -624,7 +624,7 @@ internal sealed unsafe class MetalRenderPass : GpuRenderPass
     public override void SetPipeline(GpuGraphicsPipeline pipeline)
     {
         Check();
-        var p = pipeline as MetalGraphicsPipeline ?? throw new ArgumentException("pipeline belongs to another backend", nameof(pipeline));
+        var p = MetalChecks.Use<MetalGraphicsPipeline>(_owner.Device, pipeline, nameof(pipeline));
         _pipeline = p;
         Msg.Void(_enc, Sel.setRenderPipelineState_, p.State);
         Msg.Void(_enc, Sel.setDepthStencilState_, p.DepthState != 0 ? p.DepthState : _owner.Device.NoDepthState);
@@ -902,7 +902,7 @@ internal sealed unsafe class MetalComputePass : GpuComputePass
     public override void SetPipeline(GpuComputePipeline pipeline)
     {
         Check();
-        var p = pipeline as MetalComputePipeline ?? throw new ArgumentException("pipeline belongs to another backend", nameof(pipeline));
+        var p = MetalChecks.Use<MetalComputePipeline>(_owner.Device, pipeline, nameof(pipeline));
         _pipeline = p;
         _owner.NotePass(p.Label);
         Msg.Void(_enc, Sel.setComputePipelineState_, p.State);

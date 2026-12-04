@@ -15,7 +15,7 @@ internal sealed unsafe partial class MetalDevice
         }
 
         // Metal's debug layer ends the process for a length above the device's maximum, so the size is refused before the call.
-        var limit = _caps.Compute.MaxBufferBytes;
+        var limit = Capabilities.Compute.MaxBufferBytes;
         if (limit != 0 && desc.Size > limit)
         {
             throw new GpuUnsupportedException($"a buffer of {desc.Size} bytes is larger than {Adapter.Name} allows", nameof(GpuComputeCapabilities.MaxBufferBytes), $"at most {limit} bytes", $"{desc.Size} bytes requested");
@@ -137,7 +137,7 @@ internal sealed unsafe partial class MetalDevice
                 Msg.Void(handle, Sel.setLabel_, Objc.NSString(label));
             }
 
-            return new MetalTexture(handle, true, desc);
+            return new MetalTexture(handle, true, desc) { Owner = this };
         }
         finally
         {
@@ -178,7 +178,7 @@ internal sealed unsafe partial class MetalDevice
                 throw new GpuException("could not create a sampler");
             }
 
-            return new MetalSampler(handle);
+            return new MetalSampler(handle) { Owner = this };
         }
         finally
         {
@@ -240,7 +240,7 @@ internal sealed unsafe partial class MetalDevice
         var layout = source.Layout;
         var (gx, gy, gz) = layout?.WorkgroupSize ?? default;
         var push = layout?.PushConstant is { } pc && pc.MetalIndex != OneShader.Layouts.LayoutSlots.None ? (int)pc.MetalIndex : -1;
-        return new MetalShader(library, function, source.Stage, source.EntryPoint, new SlotTable(layout), (gx, gy, gz), VertexBufferBase, push);
+        return new MetalShader(library, function, source.Stage, source.EntryPoint, new SlotTable(layout), (gx, gy, gz), VertexBufferBase, push) { Owner = this };
     }
 
     /// <inheritdoc />
@@ -297,14 +297,14 @@ internal sealed unsafe partial class MetalDevice
             result[s] = sets[s].ToArray();
         }
 
-        return new MetalPipelineLayout(result, pushConstants);
+        return new MetalPipelineLayout(result, pushConstants) { Owner = this };
     }
 
     /// <inheritdoc />
     public override GpuBindGroup CreateBindGroup(GpuPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries)
     {
         ThrowIfLost();
-        var pl = layout as MetalPipelineLayout ?? throw new ArgumentException("layout belongs to another backend", nameof(layout));
+        var pl = MetalChecks.Use<MetalPipelineLayout>(this, layout, nameof(layout));
         if (setIndex >= pl.Sets.Length)
         {
             throw new ArgumentOutOfRangeException(nameof(setIndex), $"layout has {pl.Sets.Length} sets");
@@ -376,7 +376,7 @@ internal sealed unsafe partial class MetalDevice
                             }
 
                             // The offset must respect the device's alignment and the range must stay inside the buffer.
-                            GpuChecks.BindRange(b, count > 1 || e.Buffers is not null ? 0 : e.Offset, e.Size, _caps.Compute.StorageBufferOffsetAlignment, d.Binding, nameof(entries));
+                            GpuChecks.BindRange(b, count > 1 || e.Buffers is not null ? 0 : e.Offset, e.Size, Capabilities.Compute.StorageBufferOffsetAlignment, d.Binding, nameof(entries));
                             bb.BufferSize = b.Size;
                             bb.RangeSize = e.Size;
 
@@ -400,7 +400,7 @@ internal sealed unsafe partial class MetalDevice
                         for (var k = 0; k < count; k++)
                         {
                             var texture = count > 1 || e.Textures is not null ? ElementOf(e.Textures, k, count, d.Binding, "Textures") : e.Texture;
-                            var t = texture as MetalTexture ?? throw new ArgumentException($"binding {d.Binding} needs a texture", nameof(entries));
+                            var t = MetalChecks.Use<MetalTexture>(this, texture, nameof(entries));
                             if ((t.Usage & need) == 0)
                             {
                                 throw new ArgumentException($"texture at binding {d.Binding} lacks TextureUsage.{need}", nameof(entries));
@@ -418,7 +418,7 @@ internal sealed unsafe partial class MetalDevice
                         for (var k = 0; k < count; k++)
                         {
                             var sampler = count > 1 || e.Samplers is not null ? ElementOf(e.Samplers, k, count, d.Binding, "Samplers") : e.Sampler;
-                            var s = sampler as MetalSampler ?? throw new ArgumentException($"binding {d.Binding} needs a sampler", nameof(entries));
+                            var s = MetalChecks.Use<MetalSampler>(this, sampler, nameof(entries));
                             bb.Handles[k] = Objc.objc_retain(s.Handle);
                             retained.Add(bb.Handles[k]);
                         }
@@ -440,7 +440,7 @@ internal sealed unsafe partial class MetalDevice
             throw;
         }
 
-        return new MetalBindGroup(pl, setIndex, bound, dynamicCount);
+        return new MetalBindGroup(pl, setIndex, bound, dynamicCount) { Owner = this };
     }
 
     static T ElementOf<T>(IReadOnlyList<T>? list, int index, uint declared, uint binding, string member)
@@ -458,8 +458,8 @@ internal sealed unsafe partial class MetalDevice
     public override GpuGraphicsPipeline CreateGraphicsPipeline(GraphicsPipelineDesc desc)
     {
         ThrowIfLost();
-        var layout = desc.Layout as MetalPipelineLayout ?? throw new ArgumentException("layout belongs to another backend", nameof(desc));
-        var vs = desc.Vertex as MetalShader ?? throw new ArgumentException("shader belongs to another backend", nameof(desc));
+        var layout = MetalChecks.Use<MetalPipelineLayout>(this, desc.Layout, nameof(desc));
+        var vs = MetalChecks.Use<MetalShader>(this, desc.Vertex, nameof(desc));
         if (vs.Stage != ShaderStage.Vertex)
         {
             throw new ArgumentException("Vertex must be a vertex shader", nameof(desc));
@@ -533,6 +533,7 @@ internal sealed unsafe partial class MetalDevice
 
             var pipe = new MetalGraphicsPipeline
             {
+                Owner = this,
                 Layout = layout,
                 VertexSlots = vs.Slots,
                 PixelSlots = ps?.Slots ?? SlotTable.Empty,
@@ -591,8 +592,8 @@ internal sealed unsafe partial class MetalDevice
     {
         ThrowIfLost();
         CheckSubgroupRequirements(desc);
-        var layout = desc.Layout as MetalPipelineLayout ?? throw new ArgumentException("layout belongs to another backend", nameof(desc));
-        var cs = desc.Compute as MetalShader ?? throw new ArgumentException("shader belongs to another backend", nameof(desc));
+        var layout = MetalChecks.Use<MetalPipelineLayout>(this, desc.Layout, nameof(desc));
+        var cs = MetalChecks.Use<MetalShader>(this, desc.Compute, nameof(desc));
         if (cs.Stage != ShaderStage.Compute)
         {
             throw new ArgumentException("Compute must be a compute shader", nameof(desc));
@@ -611,7 +612,7 @@ internal sealed unsafe partial class MetalDevice
             throw new GpuException($"Metal could not create the compute pipeline: {Objc.ErrorText(error)}");
         }
 
-        return new MetalComputePipeline(desc.Label) { State = state, Layout = layout, Slots = cs.Slots, Group = cs.GroupSize, PushIndex = cs.PushIndex };
+        return new MetalComputePipeline(desc.Label) { Owner = this, State = state, Layout = layout, Slots = cs.Slots, Group = cs.GroupSize, PushIndex = cs.PushIndex };
     }
 
     /// <inheritdoc />
