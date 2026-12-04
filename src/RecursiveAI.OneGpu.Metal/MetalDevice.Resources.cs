@@ -14,6 +14,13 @@ internal sealed unsafe partial class MetalDevice
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
         }
 
+        // Metal's debug layer ends the process for a length above the device's maximum, so the size is refused before the call.
+        var limit = _caps.Compute.MaxBufferBytes;
+        if (limit != 0 && desc.Size > limit)
+        {
+            throw new GpuUnsupportedException($"a buffer of {desc.Size} bytes is larger than {Adapter.Name} allows", nameof(GpuComputeCapabilities.MaxBufferBytes), $"at most {limit} bytes", $"{desc.Size} bytes requested");
+        }
+
         using var pool = new Pool();
         var handle = Msg.Obj(_device, Sel.newBufferWithLength_options_, (nuint)desc.Size, MT.StoragePrivate);
         if (handle == 0)
@@ -202,6 +209,12 @@ internal sealed unsafe partial class MetalDevice
         fixed (byte* p = source.Msl)
         {
             text = Msg.Obj(Msg.Obj(Cls.NSString, Sel.alloc), Sel.initWithBytes_length_encoding_, (nint)p, (nuint)source.Msl.Length, (nuint)4);
+        }
+
+        // NSString returns nil for bytes that are not valid UTF-8, and the compiler call with a nil source ends the process.
+        if (text == 0)
+        {
+            throw new ArgumentException($"the Metal source of shader {source.EntryPoint} is not valid UTF-8 text", nameof(source));
         }
 
         var options = Msg.Obj(Cls.MTLCompileOptions, Sel.@new);

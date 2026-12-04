@@ -41,9 +41,11 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     }
 
     /// <summary>Starts a recording on a recycled encoder object, so steady-state frames allocate nothing.</summary>
-    internal void Begin(nint commandBuffer)
+    internal void Begin()
     {
-        _cb = commandBuffer;
+        // The command buffer is made when the first command needs one: Metal's queue blocks the caller once about 64 uncommitted command
+        // buffers exist, and an encoder that is begun and never used must not count against that.
+        _cb = 0;
         _blit = 0;
         _compute = 0;
         _inPass = false;
@@ -69,15 +71,19 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     {
         EndBlit();
         EndCompute();
-        var cb = _cb;
+        var cb = Cb;
         _cb = 0;
+        _dev.CommandBufferLeft();
         return cb;
     }
 
+    /// <summary>The command buffer being recorded, made on first use.</summary>
+    nint Cb => _cb != 0 ? _cb : (_cb = _dev.NewCommandBuffer());
+
     /// <summary>Continues recording in a new command buffer after the previous one was committed.</summary>
-    internal void ContinueIn(nint commandBuffer)
+    internal void ContinueIn()
     {
-        _cb = commandBuffer;
+        _cb = 0;
         _blit = 0;
         _compute = 0;
         LastLabel = null;
@@ -123,8 +129,9 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         EndBlit();
         EndCompute();
         _finished = true;
-        var cb = _cb;
+        var cb = Cb;
         _cb = 0;
+        _dev.CommandBufferLeft();
         return cb;
     }
 
@@ -178,7 +185,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         {
             EndCompute();
             using var pool = new Pool();
-            _blit = Objc.objc_retain(Msg.Obj(_cb, Sel.blitCommandEncoder));
+            _blit = Objc.objc_retain(Msg.Obj(Cb, Sel.blitCommandEncoder));
         }
 
         return _blit;
@@ -282,7 +289,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
             Msg.Void(a, Sel.setEndOfFragmentSampleIndex_, (nuint)timed + 1);
         }
 
-        var enc = Msg.Obj(_cb, Sel.renderCommandEncoderWithDescriptor_, rpd);
+        var enc = Msg.Obj(Cb, Sel.renderCommandEncoderWithDescriptor_, rpd);
         if (enc == 0)
         {
             throw new GpuException("Metal could not begin a render pass");
@@ -319,11 +326,11 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
             Msg.Void(a, Sel.setSampleBuffer_, _timingSet!.Buffer);
             Msg.Void(a, Sel.setStartOfEncoderSampleIndex_, (nuint)timed);
             Msg.Void(a, Sel.setEndOfEncoderSampleIndex_, (nuint)timed + 1);
-            enc = Msg.Obj(_cb, Sel.computeCommandEncoderWithDescriptor_, pd);
+            enc = Msg.Obj(Cb, Sel.computeCommandEncoderWithDescriptor_, pd);
         }
         else
         {
-            enc = Msg.Obj(_cb, Sel.computeCommandEncoder);
+            enc = Msg.Obj(Cb, Sel.computeCommandEncoder);
         }
 
         if (enc == 0)

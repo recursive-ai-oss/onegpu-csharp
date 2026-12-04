@@ -220,7 +220,9 @@ names no object any device owns goes to every live device, because dropping it w
 Call `TakeValidationMessages` again after `Dispose`: destroying a Vulkan device is where the layer lists the objects that were never
 disposed (`vkDestroyDevice(): ... has N leaked objects`), and the Metal backend adds a line when buffers were still alive. The test
 fixtures do this, so every suite also checks for leaks. A command encoder that was begun and never submitted does not leak: the device
-destroys every encoder it made.
+destroys every encoder it made. On Metal an encoder makes its command buffer when it first records something, and the queue blocks the caller at
+about 64 buffers that were made and not committed, so the backend allows 48 such recordings at once and throws `GpuUnsupportedException`
+(`Capability` `OpenEncoders`) for the next; begun-but-empty encoders do not count.
 
 ## Browser
 

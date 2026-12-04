@@ -217,6 +217,51 @@ public sealed class HostileArgumentTests
         d.WaitIdle();
     }
 
+    [Fact]
+    public void ManyEncodersBegunAndNeverSubmittedDoNotHangTheCaller()
+    {
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        using var scratch = d.CreateBuffer(new BufferDesc(256, Copy));
+        using var other = d.CreateBuffer(new BufferDesc(256, Copy));
+        var sw = Stopwatch.StartNew();
+
+        // Begun and abandoned without recording: no backend may run out of anything.
+        for (var i = 0; i < 2000; i++)
+        {
+            _ = d.BeginCommands();
+        }
+
+        // Recording keeps a command buffer, so a backend may refuse with a typed error once its limit is reached, but never blocks.
+        var refused = 0;
+        for (var i = 0; i < 200; i++)
+        {
+            var e = Record.Exception(() => d.BeginCommands().CopyBuffer(scratch, 0, other, 0, 64));
+            if (e is not null)
+            {
+                Assert.IsType<GpuUnsupportedException>(e);
+                refused++;
+            }
+        }
+
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(60), $"{sw.Elapsed}, {refused} refused");
+    }
+
+    [Fact]
+    public void MetalSourceThatIsNotUtf8IsRefused()
+    {
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        if (d.Backend != GpuBackend.Metal)
+        {
+            return;
+        }
+
+        var bad = new byte[] { 0xff, 0xfe, 0xc0, 0x80, 0xed, 0xa0, 0x80 };
+        var e = Record.Exception(() => d.CreateShader(new ShaderSource(ShaderStage.Compute, "main") { Msl = bad, MslFunctionName = "main" }));
+        Assert.IsAssignableFrom<ArgumentException>(e);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

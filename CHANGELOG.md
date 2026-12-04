@@ -22,6 +22,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - A buffer, texture, bind group, pipeline or command encoder from another `GpuDevice` throws `ArgumentException`.
   - `Dispose` after a device loss (including `SimulateLoss`) no longer destroys objects a still-running submission uses: it waits for the
     submission for up to the no-progress limit and otherwise leaves the destruction to a background thread that waits first.
+  - Metal: a buffer above the device's maximum length, Metal source that is not valid UTF-8, and a dispatch beyond the grid limit are refused
+    with a typed exception instead of ending the process (`MaxWorkgroupCount` is now 4194303 on Metal, the most that always fits Metal's
+    4294967295-thread grid limit). Beginning many encoders that are never submitted throws instead of blocking.
   - `ConvKernels.Scratch`, `ColumnElements`, `AccumulatorElements` and `DescribeVariant` check the shape and throw `GpuKernelShapeException`
     for a hostile one; a divide-by-zero in the convolution planner could escape before.
 

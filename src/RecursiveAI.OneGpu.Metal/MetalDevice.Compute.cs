@@ -178,7 +178,9 @@ internal sealed unsafe partial class MetalDevice
             MaxWorkgroupSizeY = (uint)Math.Min(maxThreads.Height, uint.MaxValue),
             MaxWorkgroupSizeZ = (uint)Math.Min(maxThreads.Depth, uint.MaxValue),
             MaxWorkgroupInvocations = invocationLimit,
-            MaxWorkgroupCount = uint.MaxValue,
+            // Metal ends the process when a grid has more than 2^32-1 threads along an axis. With at most 1024 threads in a group, 2^22-1 groups
+            // per axis always fit, and no real kernel dispatches more.
+            MaxWorkgroupCount = (1u << 22) - 1,
             MaxWorkgroupMemoryBytes = (uint)Msg.UL(_device, Sel.maxThreadgroupMemoryLength),
             MaxStorageBufferBindingBytes = Msg.UL(_device, Sel.maxBufferLength),
             MaxBufferBytes = Msg.UL(_device, Sel.maxBufferLength),

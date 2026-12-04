@@ -231,9 +231,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             timed.PendingSerial = _serial;
         }
 
-        var next = Msg.Obj(_queue, Sel.commandBuffer);
-        Objc.objc_retain(next);
-        encoder.ContinueIn(next);
+        encoder.ContinueIn();
         Poll();
     }
 
@@ -242,13 +240,38 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     {
         ThrowIfLost();
         ThrowIfDisposed();
+        var enc = _freeEncoders.Count > 0 ? _freeEncoders.Pop() : new MetalEncoder(this);
+        enc.Begin();
+        return enc;
+    }
+
+    // Metal's command queue blocks the caller once about 64 command buffers were made and not committed. A command buffer is made when an
+    // encoder first records something, and a recording that is never submitted keeps its buffer, so the count is bounded below Metal's limit
+    // and the caller gets an error instead of a hang.
+    const int MaxOpenCommandBuffers = 48;
+    int _openCommandBuffers;
+
+    /// <summary>Makes (retained) the command buffer an encoder records into, or refuses when too many are waiting to be submitted.</summary>
+    internal nint NewCommandBuffer()
+    {
+        if (_openCommandBuffers >= MaxOpenCommandBuffers)
+        {
+            throw new GpuUnsupportedException(
+                $"more than {MaxOpenCommandBuffers} command encoders hold recorded commands that were never submitted",
+                "OpenEncoders",
+                $"at most {MaxOpenCommandBuffers}",
+                _openCommandBuffers.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         using var pool = new Pool();
         var cb = Msg.Obj(_queue, Sel.commandBuffer);
         Objc.objc_retain(cb);
-        var enc = _freeEncoders.Count > 0 ? _freeEncoders.Pop() : new MetalEncoder(this);
-        enc.Begin(cb);
-        return enc;
+        _openCommandBuffers++;
+        return cb;
     }
+
+    /// <summary>A command buffer left its encoder (to be committed).</summary>
+    internal void CommandBufferLeft() => _openCommandBuffers--;
 
     /// <inheritdoc />
     public override void Submit(GpuCommandEncoder commands)
