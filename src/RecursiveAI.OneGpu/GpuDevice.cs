@@ -146,6 +146,26 @@ public abstract partial class GpuDevice : IDisposable
         }
     }
 
+    /// <summary>
+    /// Throws when a pipeline that asks for full subgroups has a workgroup that is not a whole number of subgroups: a partial subgroup
+    /// cannot be made full (Vulkan 1.3 VUID-VkPipelineShaderStageCreateInfo-flags-02758 and -02759). Backends call it once the shader's size is known.
+    /// </summary>
+    /// <param name="desc">The pipeline description.</param>
+    /// <param name="workgroupSize">The workgroup size the shader fixes, in the dimension (or total) the backend's rule names.</param>
+    /// <param name="subgroupSize">The subgroup size in lanes the pipeline will run with.</param>
+    /// <param name="measure">What <paramref name="workgroupSize"/> counts, for the message ("X" or "invocation").</param>
+    /// <exception cref="GpuUnsupportedException">The size is not a multiple of the subgroup size.</exception>
+    internal void CheckFullSubgroupWorkgroup(ComputePipelineDesc desc, ulong workgroupSize, uint subgroupSize, string measure)
+    {
+        ArgumentNullException.ThrowIfNull(desc);
+        if (subgroupSize != 0 && workgroupSize % subgroupSize != 0)
+        {
+            throw new GpuUnsupportedException(
+                $"{Adapter.Name} ({Backend}) runs this pipeline with full subgroups of {subgroupSize} lanes, but the shader's workgroup {measure} size is {workgroupSize}, not a multiple of {subgroupSize}",
+                "FullSubgroups", $"workgroup {measure} size a multiple of {subgroupSize}", workgroupSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
     /// <summary>Creates a swapchain: the images presented to a native window.</summary>
     /// <param name="surface">The window, from the platform layer.</param>
     /// <param name="desc">Initial size, format and presentation pacing.</param>

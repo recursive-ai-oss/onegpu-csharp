@@ -12,6 +12,10 @@ Copyright 2015-2025 The Khronos Group Inc. and licensed under Apache-2.0. The ge
 function names follow it. `tools/RecursiveAI.OneGpu.VkBindGen` produces it from the registry release named in `tools/fetch-vkxml.sh`
 (a pinned tag, checked by hash); `tools/gen-vulkan-bindings.sh` runs it.
 
+`src/RecursiveAI.OneGpu/Spirv/SpirvGrammar.g.cs` is generated from the SPIR-V machine-readable grammar (`spirv.core.grammar.json`,
+`extinst.glsl.std.450.grammar.json`) of the Khronos SPIRV-Headers registry, Copyright 2014-2024 The Khronos Group Inc., MIT licence.
+It holds only the grammar's data (opcodes, operand kinds, enumerants, capabilities). `tools/gen-spirv-tables.py` produces it.
+
 ## Test-time tools
 
 The tests and the build use these only as separate programs or build-time packages. None ships:

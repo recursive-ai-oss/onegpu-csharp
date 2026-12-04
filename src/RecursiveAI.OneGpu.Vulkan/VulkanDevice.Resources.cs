@@ -199,6 +199,7 @@ internal sealed unsafe partial class VulkanDevice
     public override GpuShader CreateShader(ShaderStage stage, ReadOnlySpan<byte> spirv, string entryPoint)
     {
         ThrowIfLost();
+        ArgumentNullException.ThrowIfNull(entryPoint);
         if (spirv.Length < 20 || spirv.Length % 4 != 0)
         {
             throw new ArgumentException("SPIR-V must be a whole number of 4-byte words with a 5-word header", nameof(spirv));
@@ -214,13 +215,17 @@ internal sealed unsafe partial class VulkanDevice
             throw new ArgumentException("a shader has exactly one stage", nameof(stage));
         }
 
+        // The module is checked, in managed code, before any driver sees it: drivers may crash on a module the specification calls invalid
+        // (VUID-VkShaderModuleCreateInfo-pCode-08737 to -08742), and on one that uses a capability the device did not enable.
+        var entry = _admission.Admit(spirv, stage, entryPoint);
+
         using var arena = new Arena();
         var code = arena.Copy(spirv);
         var ci = new VkShaderModuleCreateInfo { codeSize = (nuint)spirv.Length, pCode = (uint*)code };
         VkShaderModule m;
         Check(Fns.vkCreateShaderModule(Handle, &ci, null, &m), "vkCreateShaderModule");
         Own(VkObjectType.ShaderModule, (ulong)m.Value);
-        return new VulkanShader(this, m, stage, entryPoint);
+        return new VulkanShader(this, m, stage, entryPoint) { LocalSizeX = entry.LocalSizeX };
     }
 
     public override GpuPipelineLayout CreatePipelineLayout(ReadOnlySpan<ResourceBinding> bindings) => CreatePipelineLayout(bindings, default(PushConstantRange));
@@ -717,6 +722,14 @@ internal sealed unsafe partial class VulkanDevice
         }
 
         CheckSubgroupRequirements(desc);
+
+        // With full subgroups the workgroup's X size must be a multiple of the subgroup size the pipeline runs with: the pinned size when
+        // the pin is chained below, else the device's (VUID-VkPipelineShaderStageCreateInfo-flags-02758 and -02759).
+        if (desc.RequireFullSubgroups)
+        {
+            var pinned = desc.RequiredSubgroupSize != 0 && Capabilities.Compute.SubgroupMinSize != Capabilities.Compute.SubgroupMaxSize;
+            CheckFullSubgroupWorkgroup(desc, cs.LocalSizeX, pinned ? desc.RequiredSubgroupSize : Capabilities.Compute.SubgroupSize, "X");
+        }
 
         // Both requests are core in Vulkan 1.3 (VK_EXT_subgroup_size_control): the flag asks for full subgroups, and a chained structure pins the size.
         // A device with one fixed size needs no pin, and the checks above have already ruled out a size it cannot give.

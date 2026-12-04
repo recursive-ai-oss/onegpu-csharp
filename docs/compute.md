@@ -49,7 +49,21 @@ kernels written for one width. Vulkan passes `VK_PIPELINE_SHADER_STAGE_CREATE_RE
 throws `GpuUnsupportedException` whose `Capability` is `FullSubgroups` or `RequiredSubgroupSize`, before anything is created, on every
 backend: a device with one fixed subgroup size accepts that size and no other; Metal accepts full subgroups (its SIMD groups are whole when the
 threadgroup is a multiple of the SIMD width, which `CreateComputeKernel` checks against the workgroup size of a cooperative-matrix kernel); WebGPU has no control over either and
-rejects full subgroups and any pinned size unless the adapter reports a single size.
+rejects full subgroups and any pinned size unless the adapter reports a single size. A pipeline that asks for full subgroups on a shader whose
+workgroup is not whole subgroups is refused the same way (`Capability` is `FullSubgroups`): on Vulkan the workgroup's X size must be a multiple of the pinned size (or of the
+device's subgroup size when none is pinned), on Metal its thread count must be a multiple of the SIMD width (Vulkan 1.3 VUID-VkPipelineShaderStageCreateInfo-flags-02758 and -02759).
+
+**Shader admission (Vulkan).** `CreateShader` (and so `CreateComputeKernel`) checks a SPIR-V module in managed code before the driver sees it, because
+a driver may crash on a module the specification calls invalid. The check follows the SPIR-V specification: the header (magic, a version Vulkan 1.3
+consumes, schema 0, an id bound within 4194303 and in proportion to the module), every instruction's length, its operands against the core grammar
+(counts, kinds, enumerant values and the operands and capabilities each value needs), ids in range, defined once and defined before use where the
+specification requires it, the order of the sections, function and block structure, a Vulkan memory model, and entry points with the execution
+mode they need. It does not type-check instruction semantics: a module that passes can still be rejected by a driver for a type error, which the
+Khronos validation layer reports in development. A malformed module throws `ArgumentException` naming the word offset and the rule; an entry point name
+the module does not declare for the stage also throws `ArgumentException`. Every `OpCapability` and `OpExtension` must be one the device enabled, as the "SPIR-V Environment"
+appendix of the Vulkan specification defines (cooperative matrix and bfloat16 only where the device lists them; 16-bit, 8-bit, int64 and float64 types
+only with the matching feature; subgroup capabilities from `SubgroupOperations`; capabilities for features this library never switches on, such as geometry and tessellation, never); otherwise
+`GpuUnsupportedException` names the capability or extension in `Capability`. The check is linear in the module's size and runs once per shader.
 
 Push constants work on every backend. On WebGPU they are a uniform buffer in the shader's highest bind group, written into a ring and
 bound with a dynamic offset; a bind group that the application makes for that group carries the binding.

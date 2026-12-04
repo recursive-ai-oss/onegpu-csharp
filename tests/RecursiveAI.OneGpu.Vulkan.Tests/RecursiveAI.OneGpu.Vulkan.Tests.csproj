@@ -15,6 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../RecursiveAI.OneGpu.Tests/SpirvModules.cs" Link="SpirvModules.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/RecursiveAI.OneGpu.Backends/RecursiveAI.OneGpu.Backends.csproj" />
   </ItemGroup>
 

@@ -580,6 +580,12 @@ internal sealed unsafe partial class MetalDevice
             throw new ArgumentException("a Metal compute shader needs its thread-group size (ShaderSource.Layout of the generated entry point carries it)", nameof(desc));
         }
 
+        // A thread group of whole SIMD-groups is what "full subgroups" means on Metal: the group's thread count is a multiple of the SIMD width.
+        if (desc.RequireFullSubgroups)
+        {
+            CheckFullSubgroupWorkgroup(desc, (ulong)cs.GroupSize.X * cs.GroupSize.Y * cs.GroupSize.Z, Capabilities.Compute.SubgroupSize, "invocation");
+        }
+
         using var pool = new Pool();
         nint error = 0;
         var state = Msg.Obj(_device, Sel.newComputePipelineStateWithFunction_error_, cs.Function, (nint)(&error));

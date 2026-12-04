@@ -239,6 +239,9 @@ internal sealed unsafe class VulkanShader : GpuShader, IRetirable
     public readonly VkShaderModule Handle;
     bool _disposed;
 
+    /// <summary>The workgroup size in X the module fixes for its entry point; 0 when it is not known (graphics stages).</summary>
+    public uint LocalSizeX { get; init; }
+
     public VulkanShader(VulkanDevice dev, VkShaderModule handle, ShaderStage stage, string entry)
     {
         _dev = dev;

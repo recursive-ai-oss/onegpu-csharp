@@ -2,6 +2,22 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- Vulkan: a SPIR-V module is checked before it reaches the driver. `CreateShader` and `CreateComputeKernel` now refuse a malformed module (a truncated
+  or header-only blob, a bad id bound, an unknown opcode or enumerant, a missing or wrong operand, an id used but never defined, instructions out of
+  order, an unclosed function) with `ArgumentException`, and a module that declares a capability or extension the device did not enable (such as
+  `CooperativeMatrixKHR` on a device without cooperative matrices) with `GpuUnsupportedException` whose `Capability` names it. Before, such
+  modules went to `vkCreateShaderModule`, where some drivers crash. The entry point named in the call must exist in the module for the stage.
+  Found by the onegpu-kit conformance kit.
+
+### Fixed
+
+- A compute pipeline that asks for full subgroups on a shader whose workgroup size is not a whole number of subgroups is refused with
+  `GpuUnsupportedException` (`Capability` is `FullSubgroups`) on Vulkan and Metal instead of reaching the driver.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added

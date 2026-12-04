@@ -123,6 +123,9 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     VulkanInstance? _owner;
 
+    // Decides which SPIR-V modules may reach vkCreateShaderModule (set once the logical device and its capabilities are known).
+    ShaderAdmission _admission = null!;
+
     // A frame records into an upload encoder and a main one, and MaxFramesInFlight frames may still be running, so a steady program needs
     // at most 2 * MaxFramesInFlight + 2 encoders. Creating them now keeps the pool from growing (and allocating) on whichever frame the
     // GPU first falls that far behind, which on a fast GPU is a random frame well into a run.
@@ -356,6 +359,36 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             props.limits.maxImageArrayLayers,
             Math.Min(512u, Math.Min(props.limits.maxPerStageDescriptorSampledImages, props.limits.maxPerStageDescriptorStorageBuffers)));
         _caps = _caps with { Compute = QueryCompute(info, props.limits, f2.features, f11, f12, f13, nonUniform, useCoopMatrix, useBFloat16, useBFloat16 && fbf.shaderBFloat16CooperativeMatrix != 0) };
+        _admission = new ShaderAdmission(_adapter.Name, new ShaderAdmission.Facts
+        {
+            Float16 = e12.shaderFloat16 != 0,
+            Int8 = e12.shaderInt8 != 0,
+            Int16 = e2.features.shaderInt16 != 0,
+            Int64 = e2.features.shaderInt64 != 0,
+            Float64 = e2.features.shaderFloat64 != 0,
+            StorageBuffer16 = e11.storageBuffer16BitAccess != 0,
+            UniformAndStorageBuffer16 = e11.uniformAndStorageBuffer16BitAccess != 0,
+            StoragePushConstant16 = e11.storagePushConstant16 != 0,
+            StorageBuffer8 = e12.storageBuffer8BitAccess != 0,
+            UniformAndStorageBuffer8 = e12.uniformAndStorageBuffer8BitAccess != 0,
+            VulkanMemoryModel = e12.vulkanMemoryModel != 0,
+            VulkanMemoryModelDeviceScope = e12.vulkanMemoryModelDeviceScope != 0,
+            CooperativeMatrix = useCoopMatrix,
+            BFloat16 = useBFloat16,
+            BFloat16CooperativeMatrix = ebf.shaderBFloat16CooperativeMatrix != 0,
+            IntegerDotProduct = e13.shaderIntegerDotProduct != 0,
+            UniformBufferArrayDynamicIndexing = e2.features.shaderUniformBufferArrayDynamicIndexing != 0,
+            SampledImageArrayDynamicIndexing = e2.features.shaderSampledImageArrayDynamicIndexing != 0,
+            StorageBufferArrayDynamicIndexing = e2.features.shaderStorageBufferArrayDynamicIndexing != 0,
+            StorageImageArrayDynamicIndexing = e2.features.shaderStorageImageArrayDynamicIndexing != 0,
+            UniformBufferArrayNonUniformIndexing = e12.shaderUniformBufferArrayNonUniformIndexing != 0,
+            SampledImageArrayNonUniformIndexing = e12.shaderSampledImageArrayNonUniformIndexing != 0,
+            StorageBufferArrayNonUniformIndexing = e12.shaderStorageBufferArrayNonUniformIndexing != 0,
+            StorageImageArrayNonUniformIndexing = e12.shaderStorageImageArrayNonUniformIndexing != 0,
+            ImageCubeArray = e2.features.imageCubeArray != 0,
+            SubgroupOperations = _caps.Compute.SubgroupOperations,
+            CooperativeMatrices = _caps.Compute.CooperativeMatrices,
+        });
         _maxPushConstants = Math.Min(props.limits.maxPushConstantsSize, MaxPushConstantBytes);
         VkPhysicalDeviceMemoryProperties mem;
         _instanceFns.vkGetPhysicalDeviceMemoryProperties(_physical, &mem);
