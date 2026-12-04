@@ -15,6 +15,8 @@ internal sealed class WebEncoder : GpuCommandEncoder
         _s.U(Op.BeginEncoder);
     }
 
+    internal WebGpuDevice Device => _device;
+
     internal void PassEnded() => _passOpen = false;
 
     /// <summary>Keeps a bind group alive until this encoder is submitted; see <see cref="WebBindGroup"/>.</summary>
@@ -116,7 +118,7 @@ internal sealed class WebEncoder : GpuCommandEncoder
             throw new ArgumentException("buffer lacks BufferUsage.Indirect", nameof(arguments));
         }
 
-        if (offset % 4 != 0 || offset + size > arguments.Size)
+        if (offset % 4 != 0 || offset > arguments.Size || size > arguments.Size - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(offset), "indirect arguments must be 4-byte aligned and lie inside the buffer");
         }
@@ -185,15 +187,15 @@ internal sealed class WebEncoder : GpuCommandEncoder
     public override void CopyBuffer(GpuBuffer source, ulong sourceOffset, GpuBuffer destination, ulong destinationOffset, ulong size)
     {
         Idle();
+        GpuChecks.Use(_device, source, nameof(source));
+        GpuChecks.Use(_device, destination, nameof(destination));
         if ((source.Usage & BufferUsage.CopySource) == 0 || (destination.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("CopyBuffer needs CopySource on the source and CopyDestination on the destination buffer");
         }
 
-        if (sourceOffset + size > source.Size || destinationOffset + size > destination.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(size), "copy extends past the end of a buffer");
-        }
+        GpuChecks.Range(source.Size, sourceOffset, size, nameof(size), "copy extends past the end of the source buffer");
+        GpuChecks.Range(destination.Size, destinationOffset, size, nameof(size), "copy extends past the end of the destination buffer");
 
         _s.U(Op.CopyBuffer).U(((WebBuffer)source).Id).U(sourceOffset).U(((WebBuffer)destination).Id).U(destinationOffset).U(size);
     }
@@ -415,6 +417,7 @@ internal sealed class WebComputePass : GpuComputePass
     public override void Dispatch(uint x, uint y = 1, uint z = 1)
     {
         Live();
+        GpuChecks.DispatchCounts(_e.Device, x, y, z);
         _e.NoteDispatch();
         _s.U(Op.Dispatch).U(x).U(y).U(z);
     }

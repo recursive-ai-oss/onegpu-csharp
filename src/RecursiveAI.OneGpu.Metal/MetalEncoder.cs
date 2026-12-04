@@ -41,9 +41,11 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     }
 
     /// <summary>Starts a recording on a recycled encoder object, so steady-state frames allocate nothing.</summary>
-    internal void Begin(nint commandBuffer)
+    internal void Begin()
     {
-        _cb = commandBuffer;
+        // The command buffer is made when the first command needs one: Metal's queue blocks the caller once about 64 uncommitted command
+        // buffers exist, and an encoder that is begun and never used must not count against that.
+        _cb = 0;
         _blit = 0;
         _compute = 0;
         _inPass = false;
@@ -69,15 +71,19 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     {
         EndBlit();
         EndCompute();
-        var cb = _cb;
+        var cb = Cb;
         _cb = 0;
+        _dev.CommandBufferLeft();
         return cb;
     }
 
+    /// <summary>The command buffer being recorded, made on first use.</summary>
+    nint Cb => _cb != 0 ? _cb : (_cb = _dev.NewCommandBuffer());
+
     /// <summary>Continues recording in a new command buffer after the previous one was committed.</summary>
-    internal void ContinueIn(nint commandBuffer)
+    internal void ContinueIn()
     {
-        _cb = commandBuffer;
+        _cb = 0;
         _blit = 0;
         _compute = 0;
         LastLabel = null;
@@ -123,8 +129,9 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         EndBlit();
         EndCompute();
         _finished = true;
-        var cb = _cb;
+        var cb = Cb;
         _cb = 0;
+        _dev.CommandBufferLeft();
         return cb;
     }
 
@@ -178,7 +185,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         {
             EndCompute();
             using var pool = new Pool();
-            _blit = Objc.objc_retain(Msg.Obj(_cb, Sel.blitCommandEncoder));
+            _blit = Objc.objc_retain(Msg.Obj(Cb, Sel.blitCommandEncoder));
         }
 
         return _blit;
@@ -208,7 +215,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         for (var i = 0; i < colors.Length; i++)
         {
             var c = colors[i];
-            var t = c.Target as MetalTexture ?? throw new ArgumentException("attachment belongs to another backend");
+            var t = MetalChecks.Use<MetalTexture>(_dev, c.Target, "attachment");
             if ((t.Usage & TextureUsage.RenderTarget) == 0)
             {
                 throw new ArgumentException("attachment texture lacks TextureUsage.RenderTarget");
@@ -226,7 +233,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
             Msg.Void(ca, Sel.setLoadAction_, MetalMap.Load(c.Load));
             if (c.Resolve is { } resolve)
             {
-                var r = resolve as MetalTexture ?? throw new ArgumentException("attachment belongs to another backend");
+                var r = MetalChecks.Use<MetalTexture>(_dev, resolve, "attachment");
                 if (t.SampleCount <= 1 || r.SampleCount != 1)
                 {
                     throw new ArgumentException("Resolve needs a multisampled Target and a single-sample Resolve texture");
@@ -248,7 +255,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
 
         if (depth is { } d)
         {
-            var t = d.Target as MetalTexture ?? throw new ArgumentException("attachment belongs to another backend");
+            var t = MetalChecks.Use<MetalTexture>(_dev, d.Target, "attachment");
             if (!MetalMap.IsDepth(t.Format) || (t.Usage & TextureUsage.RenderTarget) == 0)
             {
                 throw new ArgumentException("depth attachment must be a depth texture with TextureUsage.RenderTarget");
@@ -282,7 +289,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
             Msg.Void(a, Sel.setEndOfFragmentSampleIndex_, (nuint)timed + 1);
         }
 
-        var enc = Msg.Obj(_cb, Sel.renderCommandEncoderWithDescriptor_, rpd);
+        var enc = Msg.Obj(Cb, Sel.renderCommandEncoderWithDescriptor_, rpd);
         if (enc == 0)
         {
             throw new GpuException("Metal could not begin a render pass");
@@ -319,11 +326,11 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
             Msg.Void(a, Sel.setSampleBuffer_, _timingSet!.Buffer);
             Msg.Void(a, Sel.setStartOfEncoderSampleIndex_, (nuint)timed);
             Msg.Void(a, Sel.setEndOfEncoderSampleIndex_, (nuint)timed + 1);
-            enc = Msg.Obj(_cb, Sel.computeCommandEncoderWithDescriptor_, pd);
+            enc = Msg.Obj(Cb, Sel.computeCommandEncoderWithDescriptor_, pd);
         }
         else
         {
-            enc = Msg.Obj(_cb, Sel.computeCommandEncoder);
+            enc = Msg.Obj(Cb, Sel.computeCommandEncoder);
         }
 
         if (enc == 0)
@@ -342,17 +349,15 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void CopyBuffer(GpuBuffer source, ulong sourceOffset, GpuBuffer destination, ulong destinationOffset, ulong size)
     {
-        var s = source as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(source));
-        var d = destination as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(destination));
+        var s = (MetalBuffer)GpuChecks.Use(_dev, source, nameof(source));
+        var d = (MetalBuffer)GpuChecks.Use(_dev, destination, nameof(destination));
         if ((s.Usage & BufferUsage.CopySource) == 0 || (d.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("buffers need CopySource on the source and CopyDestination on the destination");
         }
 
-        if (sourceOffset + size > s.Size || destinationOffset + size > d.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(size), "copy extends past the end of a buffer");
-        }
+        GpuChecks.Range(s.Size, sourceOffset, size, nameof(size), "copy extends past the end of the source buffer");
+        GpuChecks.Range(d.Size, destinationOffset, size, nameof(size), "copy extends past the end of the destination buffer");
 
         if (size == 0)
         {
@@ -387,8 +392,8 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void CopyTextureToBuffer(GpuTexture source, uint mipLevel, uint layer, GpuBuffer destination, ulong destinationOffset)
     {
-        var t = source as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(source));
-        var b = destination as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(destination));
+        var t = MetalChecks.Use<MetalTexture>(_dev, source, nameof(source));
+        var b = (MetalBuffer)GpuChecks.Use(_dev, destination, nameof(destination));
         if ((t.Usage & TextureUsage.CopySource) == 0 || (b.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("the texture needs CopySource and the buffer CopyDestination");
@@ -400,10 +405,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         }
 
         var (w, h, d) = LevelSize(t, mipLevel);
-        if (destinationOffset + (ulong)w * h * d * GpuDevice.BytesPerTexel(t.Format) > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(destinationOffset), "copy extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, destinationOffset, (ulong)w * h * d * GpuDevice.BytesPerTexel(t.Format), nameof(destinationOffset), "copy extends past the end of the buffer");
 
         EncodeTextureToBuffer(Blit(), t, mipLevel, layer, b.Handle, destinationOffset);
     }
@@ -411,8 +413,8 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void CopyBufferToTexture(GpuBuffer source, ulong sourceOffset, GpuTexture destination, uint mipLevel, uint layer)
     {
-        var b = source as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(source));
-        var t = destination as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(destination));
+        var b = (MetalBuffer)GpuChecks.Use(_dev, source, nameof(source));
+        var t = MetalChecks.Use<MetalTexture>(_dev, destination, nameof(destination));
         if ((b.Usage & BufferUsage.CopySource) == 0 || (t.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("the buffer needs CopySource and the texture CopyDestination");
@@ -425,10 +427,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
 
         var (w, h, d) = LevelSize(t, mipLevel);
         var bpt = GpuDevice.BytesPerTexel(t.Format);
-        if (sourceOffset + (ulong)w * h * d * bpt > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(sourceOffset), "copy extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, sourceOffset, (ulong)w * h * d * bpt, nameof(sourceOffset), "copy extends past the end of the buffer");
 
         Msg.Void(Blit(), Sel.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_,
             b.Handle, (nuint)sourceOffset, (nuint)(w * bpt), (nuint)((ulong)w * h * bpt), new MTLSize(w, h, d), t.Handle, (nuint)layer, (nuint)mipLevel, new MTLOrigin(0, 0, 0));
@@ -437,8 +436,8 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void CopyTexture(GpuTexture source, GpuTexture destination)
     {
-        var s = source as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(source));
-        var d = destination as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(destination));
+        var s = MetalChecks.Use<MetalTexture>(_dev, source, nameof(source));
+        var d = MetalChecks.Use<MetalTexture>(_dev, destination, nameof(destination));
         if ((s.Usage & TextureUsage.CopySource) == 0 || (d.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("textures need CopySource on the source and CopyDestination on the destination texture");
@@ -457,7 +456,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     /// <inheritdoc />
     public override void GenerateMips(GpuTexture texture)
     {
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(_dev, texture, nameof(texture));
         if (MetalMap.IsDepth(t.Format))
         {
             throw new ArgumentException("depth textures cannot generate mips", nameof(texture));
@@ -527,9 +526,9 @@ internal static class BindingRules
     /// <summary>Dynamic offsets one bind group may take.</summary>
     public const int MaxDynamic = 16;
 
-    public static void CheckGroup(GpuBindGroup group, uint setIndex, ReadOnlySpan<uint> dynamicOffsets, out MetalBindGroup g)
+    public static void CheckGroup(GpuDevice device, GpuBindGroup group, uint setIndex, ReadOnlySpan<uint> dynamicOffsets, out MetalBindGroup g)
     {
-        g = group as MetalBindGroup ?? throw new ArgumentException("bind group belongs to another backend", nameof(group));
+        g = (MetalBindGroup)GpuChecks.Use(device, group, nameof(group));
         if (g.Set != setIndex || setIndex >= MaxSets)
         {
             throw new ArgumentException($"bind group was created for set {g.Set}, not {setIndex} (or the set index is above 7)", nameof(group));
@@ -550,6 +549,19 @@ internal static class BindingRules
             if (o % GpuDevice.DynamicOffsetAlignment != 0)
             {
                 throw new ArgumentException($"dynamic offsets must be multiples of {GpuDevice.DynamicOffsetAlignment}", nameof(dynamicOffsets));
+            }
+        }
+
+        // A dynamic offset moves the binding's range; the moved range must stay inside its buffer.
+        foreach (var b in g.Bindings)
+        {
+            if (b.DynamicIndex >= 0)
+            {
+                var start = b.Offsets[0] + dynamicOffsets[b.DynamicIndex];
+                if (start > b.BufferSize || b.RangeSize > b.BufferSize - start)
+                {
+                    throw new ArgumentException($"dynamic offset {dynamicOffsets[b.DynamicIndex]} moves binding {b.Binding} past the end of its buffer ({b.BufferSize} bytes)", nameof(dynamicOffsets));
+                }
             }
         }
     }
@@ -612,7 +624,7 @@ internal sealed unsafe class MetalRenderPass : GpuRenderPass
     public override void SetPipeline(GpuGraphicsPipeline pipeline)
     {
         Check();
-        var p = pipeline as MetalGraphicsPipeline ?? throw new ArgumentException("pipeline belongs to another backend", nameof(pipeline));
+        var p = MetalChecks.Use<MetalGraphicsPipeline>(_owner.Device, pipeline, nameof(pipeline));
         _pipeline = p;
         Msg.Void(_enc, Sel.setRenderPipelineState_, p.State);
         Msg.Void(_enc, Sel.setDepthStencilState_, p.DepthState != 0 ? p.DepthState : _owner.Device.NoDepthState);
@@ -629,7 +641,7 @@ internal sealed unsafe class MetalRenderPass : GpuRenderPass
     public override void SetBindGroup(uint setIndex, GpuBindGroup group, ReadOnlySpan<uint> dynamicOffsets)
     {
         Check();
-        BindingRules.CheckGroup(group, setIndex, dynamicOffsets, out var g);
+        BindingRules.CheckGroup(_owner.Device, group, setIndex, dynamicOffsets, out var g);
         _groups[setIndex] = g;
         dynamicOffsets.CopyTo(_offsets.AsSpan((int)setIndex * BindingRules.MaxDynamic));
         _dirty |= 1u << (int)setIndex;
@@ -646,7 +658,7 @@ internal sealed unsafe class MetalRenderPass : GpuRenderPass
     public override void SetVertexBuffer(uint slot, GpuBuffer buffer, ulong offset = 0)
     {
         Check();
-        var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
+        var b = (MetalBuffer)GpuChecks.Use(_owner.Device, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.Vertex) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Vertex", nameof(buffer));
@@ -663,7 +675,7 @@ internal sealed unsafe class MetalRenderPass : GpuRenderPass
     public override void SetIndexBuffer(GpuBuffer buffer, IndexFormat format, ulong offset = 0)
     {
         Check();
-        var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
+        var b = (MetalBuffer)GpuChecks.Use(_owner.Device, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.Index) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Index", nameof(buffer));
@@ -808,14 +820,14 @@ internal sealed unsafe class MetalRenderPass : GpuRenderPass
     void Indirect(GpuBuffer arguments, ulong offset, uint count, bool indexed)
     {
         Check();
-        var b = arguments as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(arguments));
+        var b = (MetalBuffer)GpuChecks.Use(_owner.Device, arguments, nameof(arguments));
         var stride = (ulong)(indexed ? DrawIndexedIndirectArgs.Size : DrawIndirectArgs.Size);
         if ((b.Usage & BufferUsage.Indirect) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Indirect", nameof(arguments));
         }
 
-        if (offset % 4 != 0 || offset + count * stride > b.Size)
+        if (offset % 4 != 0 || offset > b.Size || count * stride > b.Size - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(offset), "indirect arguments must be 4-byte aligned and lie inside the buffer");
         }
@@ -890,7 +902,7 @@ internal sealed unsafe class MetalComputePass : GpuComputePass
     public override void SetPipeline(GpuComputePipeline pipeline)
     {
         Check();
-        var p = pipeline as MetalComputePipeline ?? throw new ArgumentException("pipeline belongs to another backend", nameof(pipeline));
+        var p = MetalChecks.Use<MetalComputePipeline>(_owner.Device, pipeline, nameof(pipeline));
         _pipeline = p;
         _owner.NotePass(p.Label);
         Msg.Void(_enc, Sel.setComputePipelineState_, p.State);
@@ -901,7 +913,7 @@ internal sealed unsafe class MetalComputePass : GpuComputePass
     public override void SetBindGroup(uint setIndex, GpuBindGroup group, ReadOnlySpan<uint> dynamicOffsets)
     {
         Check();
-        BindingRules.CheckGroup(group, setIndex, dynamicOffsets, out var g);
+        BindingRules.CheckGroup(_owner.Device, group, setIndex, dynamicOffsets, out var g);
         _groups[setIndex] = g;
         dynamicOffsets.CopyTo(_offsets.AsSpan((int)setIndex * BindingRules.MaxDynamic));
         _dirty |= 1u << (int)setIndex;
@@ -976,6 +988,7 @@ internal sealed unsafe class MetalComputePass : GpuComputePass
     public override void Dispatch(uint x, uint y = 1, uint z = 1)
     {
         Check();
+        GpuChecks.DispatchCounts(_owner.Device, x, y, z);
         _owner.NoteDispatch();
         Apply();
         var g = _pipeline!.Group;
@@ -991,13 +1004,13 @@ internal sealed unsafe class MetalComputePass : GpuComputePass
     {
         Check();
         _owner.NoteDispatch();
-        var b = arguments as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(arguments));
+        var b = (MetalBuffer)GpuChecks.Use(_owner.Device, arguments, nameof(arguments));
         if ((b.Usage & BufferUsage.Indirect) == 0)
         {
             throw new ArgumentException("buffer lacks BufferUsage.Indirect", nameof(arguments));
         }
 
-        if (offset % 4 != 0 || offset + DispatchIndirectArgs.Size > b.Size)
+        if (offset % 4 != 0 || offset > b.Size || DispatchIndirectArgs.Size > b.Size - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(offset), "indirect arguments must be 4-byte aligned and lie inside the buffer");
         }

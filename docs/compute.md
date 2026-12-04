@@ -56,6 +56,26 @@ bound with a dynamic offset; a bind group that the application makes for that gr
 
 ## Buffers and readback
 
+**Argument checks.** Every call that takes a size, offset, count or object checks it in safe C# before anything reaches the driver, on every backend,
+with unsigned arithmetic that cannot wrap (an offset near 2^64 is refused, not wrapped into range):
+
+- Reads, writes and copies (`WriteBuffer`, `ReadBuffer`, `ReadBufferAsync`, `CopyBuffer`, buffer/texture copies): a range outside the buffer throws
+  `ArgumentOutOfRangeException`. A zero-length copy does nothing.
+- Allocation: a buffer or texture larger than `GpuComputeCapabilities.MaxBufferBytes` (the driver's largest allocation, capped by the biggest
+  device-local memory heap) throws `GpuUnsupportedException` for buffers and `GpuOutOfMemoryException` for a texture or buffer whose memory
+  requirement exceeds its heap; nothing is left allocated.
+- Bind groups: an entry's `Offset` must be a multiple of `StorageBufferOffsetAlignment` (of the uniform alignment for a constant buffer) and
+  `Offset + Size` must lie inside the buffer (`Size` 0 binds to the end, which must not be empty), else `ArgumentException`. A dynamic offset given to
+  `SetBindGroup` moves the binding's range; the moved range must still lie inside the buffer, else `ArgumentException`.
+- Dispatch: a direct `Dispatch` whose count on any axis is above `GpuComputeCapabilities.MaxWorkgroupCount` throws `GpuUnsupportedException`
+  and is not recorded. A count of zero records nothing. `DispatchIndirect` cannot be checked on the host, because the counts are in GPU memory
+  that earlier passes may still be writing: its offset and the buffer are checked, and the device's own limits apply to the values it finds
+  (a count above the limit is undefined behaviour in Vulkan, so write indirect arguments from a shader that clamps them to `MaxWorkgroupCount`).
+- Lifetimes: using a disposed buffer, texture, bind group or pipeline throws `ObjectDisposedException`; any call on a disposed device does the
+  same (`Dispose` itself may be called again). Dispose a buffer only after the work using it was submitted; the library defers the release.
+- Objects of another device (a buffer, texture, bind group, pipeline, timestamp set or command encoder made by a different `GpuDevice`) throw
+  `ArgumentException`.
+
 `GpuBuffer<T>` wraps a `GpuBuffer` of `T` elements (`T` unmanaged; its layout must match the shader's). `Write` queues an upload that runs
 before the next submission. `Read` waits for the device. `ReadAsync` (and `GpuDevice.ReadBufferAsync` for bytes) records a copy into a
 host-visible buffer behind the work submitted so far, and a helper thread waits for that submission alone; the calling thread and the
@@ -121,8 +141,9 @@ reports that; it never waits forever for a GPU that is not coming back.
 - After the loss every call that needs the GPU throws the same `GpuDeviceLostException` at once: `BeginCommands`, `Submit`, `WaitIdle`,
   reads, writes, `Create*`, swapchain `TryAcquire`, `Present` and `Resize`. A pending `ReadAsync` faults its task with it. Plain
   properties still work: `Backend`, `Adapter`, `Capabilities`, `IsLost`, `LostError`, `MemoryStats` and `TakeValidationMessages`.
-- `Dispose` on a lost device (and on resources made from it) never waits for the GPU and does not throw because of the loss. Make a new
-  device to continue; onegpu does not recreate one.
+- `Dispose` on a lost device (and on resources made from it) does not throw because of the loss, and never blocks for longer than the
+  no-progress limit. Make a new device to continue; onegpu does not recreate one. Objects the GPU may still be using are never destroyed:
+  see below.
 - `Reason`: `Reported` (the API said so: Vulkan `VK_ERROR_DEVICE_LOST`, a Metal device-removed or access-revoked command-buffer error, WebGPU's
   `unknown`), `NoProgress` (Vulkan: see below), `Destroyed` (WebGPU `device.lost` with reason `destroyed`, for example `GPUDevice.destroy()`),
   `Simulated` (`GpuDevice.SimulateLoss()`, for testing a consumer's handling; on WebGPU it calls `GPUDevice.destroy()` and the resulting
@@ -145,13 +166,18 @@ behaviour of waiting without a limit). Another thread's loss (or `SimulateLoss`)
 | `WaitIdle`, `ReadBuffer`, `ReadTexture`, staging reuse when the staging budget is full | timeline wait | the loop above |
 | `ReadAsync` (readback thread) | timeline wait on the thread that finishes readbacks | the loop above |
 | `Dispose` of a device that is not lost | timeline wait for the last submission | the loop above |
-| `Dispose` of a lost device | nothing | does not wait |
+| `Dispose` of a lost device whose last submission may still be running (`SimulateLoss`, or a hang given up on) | timeline wait for that submission, without declaring anything new | the limit above, 10 s when there is none; after that the destruction is left to a background thread that waits for the submission |
+| `Dispose` of a lost device that the driver reports gone (`VK_ERROR_DEVICE_LOST`) or whose work has finished | one timeline query (the queue is idle or dead, so nothing is in use) | does not wait |
 | `WaitIdle`, `ReadBuffer`/`ReadTexture` with a window system or validation layer | `vkQueueWaitIdle`, only after the timeline wait has shown the GPU alive; it ends when presentation work ends | no timeout of its own |
 | swapchain `TryAcquire` | `vkAcquireNextImageKHR` | `GpuSwapchain.AcquireTimeout` (default 2 s, at most 60 s); a timeout skips the frame |
 | swapchain `Present` | `vkQueuePresentKHR`, which has no timeout parameter | `VK_ERROR_DEVICE_LOST` makes the device lost, `VK_ERROR_SURFACE_LOST_KHR` raises `GpuSurfaceLostException`; a hang inside the driver's present is outside onegpu's control |
 
-A device given up on with `NoProgress` may still have a stuck queue, and a driver can block while it destroys what that queue uses. So
-`Dispose` of such a device runs the destruction on a background thread and returns at once; if the GPU never comes back that thread never ends.
+A device given up on with `NoProgress`, or flagged lost by `SimulateLoss`, may still have a queue that is running work, and destroying a buffer,
+pipeline or descriptor set that work uses is undefined (VUID-vkDestroyBuffer-buffer-00922 and its kin). So `Dispose` first looks at the timeline
+semaphore: when the last submission has finished, or the driver answers with an error (the device is gone and runs nothing), it tears down at once.
+Otherwise it waits for that submission for at most the no-progress limit (10 s when the limit is off), and if it is still running it returns and leaves
+the destruction to a background thread that waits for the submission and then destroys the objects; if the GPU never comes back that thread never
+ends and the objects are leaked rather than freed in use. A device that was `NoProgress`-lost skips the foreground wait, since that limit has already passed.
 
 **Metal.** A command buffer that finishes with `MTLCommandBufferError` `deviceRemoved` (11) or `accessRevoked` (4) makes the device lost
 (`Reported`); every other error (timeout, page fault, internal, out of memory, invalid resource) is a `GpuCommandFailedException` for that
@@ -194,7 +220,9 @@ names no object any device owns goes to every live device, because dropping it w
 Call `TakeValidationMessages` again after `Dispose`: destroying a Vulkan device is where the layer lists the objects that were never
 disposed (`vkDestroyDevice(): ... has N leaked objects`), and the Metal backend adds a line when buffers were still alive. The test
 fixtures do this, so every suite also checks for leaks. A command encoder that was begun and never submitted does not leak: the device
-destroys every encoder it made.
+destroys every encoder it made. On Metal an encoder makes its command buffer when it first records something, and the queue blocks the caller at
+about 64 buffers that were made and not committed, so the backend allows 48 such recordings at once and throws `GpuUnsupportedException`
+(`Capability` `OpenEncoders`) for the next; begun-but-empty encoders do not count.
 
 ## Browser
 

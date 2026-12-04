@@ -15,13 +15,30 @@ internal sealed unsafe partial class VulkanDevice
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
         }
 
+        var largest = _caps.Compute.MaxBufferBytes;
+        if (largest != 0 && desc.Size > largest)
+        {
+            throw new GpuUnsupportedException($"a buffer of {desc.Size} bytes is larger than {Adapter.Name} allows", nameof(GpuComputeCapabilities.MaxBufferBytes), $"at most {largest} bytes", $"{desc.Size} bytes requested");
+        }
+
         var ci = new VkBufferCreateInfo { size = desc.Size, usage = VkMap.BufferUsage(desc.Usage), sharingMode = VkSharingMode.Exclusive };
         VkBuffer buf;
         Check(Fns.vkCreateBuffer(Handle, &ci, null, &buf), "vkCreateBuffer");
         Own(VkObjectType.Buffer, (ulong)buf.Value);
         VkMemoryRequirements req;
         Fns.vkGetBufferMemoryRequirements(Handle, buf, &req);
-        var alloc = Memory.Allocate(req, MemoryKind.DeviceLocal);
+        MemoryAllocation alloc;
+        try
+        {
+            alloc = Memory.Allocate(req, MemoryKind.DeviceLocal);
+        }
+        catch
+        {
+            // A refused allocation must not leave the buffer behind: the device would report it as a leak at destruction.
+            Fns.vkDestroyBuffer(Handle, buf, null);
+            throw;
+        }
+
         Check(Fns.vkBindBufferMemory(Handle, buf, alloc.Memory, alloc.Offset), "vkBindBufferMemory");
         return new VulkanBuffer(this, buf, alloc, desc);
     }
@@ -134,7 +151,17 @@ internal sealed unsafe partial class VulkanDevice
         Own(VkObjectType.Image, (ulong)image.Value);
         VkMemoryRequirements req;
         Fns.vkGetImageMemoryRequirements(Handle, image, &req);
-        var alloc = Memory.Allocate(req, MemoryKind.DeviceLocal);
+        MemoryAllocation alloc;
+        try
+        {
+            alloc = Memory.Allocate(req, MemoryKind.DeviceLocal);
+        }
+        catch
+        {
+            Fns.vkDestroyImage(Handle, image, null);
+            throw;
+        }
+
         Check(Fns.vkBindImageMemory(Handle, image, alloc.Memory, alloc.Offset), "vkBindImageMemory");
 
         // A sampled view must name one aspect, so depth-stencil textures that are sampled expose depth only.
@@ -402,7 +429,7 @@ internal sealed unsafe partial class VulkanDevice
     public override GpuBindGroup CreateBindGroup(GpuPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries)
     {
         ThrowIfLost();
-        var pl = (VulkanPipelineLayout)layout;
+        var pl = (VulkanPipelineLayout)GpuChecks.Use(this, layout, nameof(layout));
         if (setIndex >= pl.Sets.Length)
         {
             throw new ArgumentOutOfRangeException(nameof(setIndex), $"layout has {pl.Sets.Length} sets");
@@ -417,6 +444,7 @@ internal sealed unsafe partial class VulkanDevice
         using var arena = new Arena();
         var writes = arena.Alloc<VkWriteDescriptorSet>(decl.Length);
         var uses = new List<BoundUse>();
+        var dynamics = new List<DynamicRange>();
         var dset = AllocateDescriptorSet(pl.SetLayouts[setIndex], out var pool);
         try
         {
@@ -464,15 +492,28 @@ internal sealed unsafe partial class VulkanDevice
                         for (var k = 0; k < count; k++)
                         {
                             var buffer = count > 1 || e.Buffers is not null ? ElementOf(e.Buffers, k, count, d.Binding, "Buffers") : e.Buffer;
-                            var b = buffer as VulkanBuffer ?? throw new ArgumentException($"binding {d.Binding} needs a buffer", nameof(entries));
+                            if (buffer is null)
+                            {
+                                throw new ArgumentException($"binding {d.Binding} needs a buffer", nameof(entries));
+                            }
+
+                            var b = (VulkanBuffer)GpuChecks.Use(this, buffer, nameof(entries));
                             if ((b.Usage & need) == 0)
                             {
                                 throw new ArgumentException($"buffer at binding {d.Binding} lacks BufferUsage.{need}", nameof(entries));
                             }
 
                             var offset = count > 1 || e.Buffers is not null ? 0 : e.Offset;
+
+                            // Descriptor offsets must respect the device's alignment and the range must stay inside the buffer
+                            // (VUID-VkWriteDescriptorSet-descriptorType-00327/00328, VUID-VkDescriptorBufferInfo-offset-00340 and -range-00341/00342).
+                            GpuChecks.BindRange(b, offset, e.Size, d.Kind == ResourceKind.ConstantBuffer ? _minUniformAlignment : _caps.Compute.StorageBufferOffsetAlignment, d.Binding, nameof(entries));
                             bi[k] = new VkDescriptorBufferInfo { buffer = b.Handle, offset = offset, range = e.Size == 0 ? WholeSize : e.Size };
                             uses.Add(new BoundUse(b, null, use));
+                            if (d.Dynamic)
+                            {
+                                dynamics.Add(new DynamicRange(d.Binding, b, offset, e.Size));
+                            }
                         }
 
                         w.pBufferInfo = bi;
@@ -487,7 +528,7 @@ internal sealed unsafe partial class VulkanDevice
                         for (var k = 0; k < count; k++)
                         {
                             var texture = count > 1 || e.Textures is not null ? ElementOf(e.Textures, k, count, d.Binding, "Textures") : e.Texture;
-                            var t = texture as VulkanTexture ?? throw new ArgumentException($"binding {d.Binding} needs a texture", nameof(entries));
+                            var t = (VulkanTexture)GpuChecks.Use(this, texture ?? throw new ArgumentException($"binding {d.Binding} needs a texture", nameof(entries)), nameof(entries));
                             if ((t.Usage & need) == 0)
                             {
                                 throw new ArgumentException($"texture at binding {d.Binding} lacks TextureUsage.{need}", nameof(entries));
@@ -511,7 +552,7 @@ internal sealed unsafe partial class VulkanDevice
                         for (var k = 0; k < count; k++)
                         {
                             var sampler = count > 1 || e.Samplers is not null ? ElementOf(e.Samplers, k, count, d.Binding, "Samplers") : e.Sampler;
-                            var smp = sampler as VulkanSampler ?? throw new ArgumentException($"binding {d.Binding} needs a sampler", nameof(entries));
+                            var smp = (VulkanSampler)GpuChecks.Use(this, sampler ?? throw new ArgumentException($"binding {d.Binding} needs a sampler", nameof(entries)), nameof(entries));
                             ii[k] = new VkDescriptorImageInfo { sampler = smp.Handle };
                         }
 
@@ -531,7 +572,8 @@ internal sealed unsafe partial class VulkanDevice
             throw;
         }
 
-        return new VulkanBindGroup(this, dset, pool, pl, setIndex, uses.ToArray());
+        dynamics.Sort((a, b) => a.Binding.CompareTo(b.Binding));
+        return new VulkanBindGroup(this, dset, pool, pl, setIndex, uses.ToArray(), dynamics.ToArray());
     }
 
     static T ElementOf<T>(IReadOnlyList<T>? list, int index, uint declared, uint binding, string member)
@@ -769,7 +811,7 @@ internal sealed unsafe partial class VulkanDevice
     public override bool TryReadTimestamps(GpuTimestampSet timestamps, uint first, Span<ulong> nanoseconds)
     {
         ThrowIfLost();
-        var s = (VulkanTimestampSet)timestamps;
+        var s = (VulkanTimestampSet)GpuChecks.Use(this, timestamps, nameof(timestamps));
         if (nanoseconds.IsEmpty)
         {
             return true;

@@ -231,9 +231,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             timed.PendingSerial = _serial;
         }
 
-        var next = Msg.Obj(_queue, Sel.commandBuffer);
-        Objc.objc_retain(next);
-        encoder.ContinueIn(next);
+        encoder.ContinueIn();
         Poll();
     }
 
@@ -242,18 +240,44 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     {
         ThrowIfLost();
         ThrowIfDisposed();
+        var enc = _freeEncoders.Count > 0 ? _freeEncoders.Pop() : new MetalEncoder(this);
+        enc.Begin();
+        return enc;
+    }
+
+    // Metal's command queue blocks the caller once about 64 command buffers were made and not committed. A command buffer is made when an
+    // encoder first records something, and a recording that is never submitted keeps its buffer, so the count is bounded below Metal's limit
+    // and the caller gets an error instead of a hang.
+    const int MaxOpenCommandBuffers = 48;
+    int _openCommandBuffers;
+
+    /// <summary>Makes (retained) the command buffer an encoder records into, or refuses when too many are waiting to be submitted.</summary>
+    internal nint NewCommandBuffer()
+    {
+        if (_openCommandBuffers >= MaxOpenCommandBuffers)
+        {
+            throw new GpuUnsupportedException(
+                $"more than {MaxOpenCommandBuffers} command encoders hold recorded commands that were never submitted",
+                "OpenEncoders",
+                $"at most {MaxOpenCommandBuffers}",
+                _openCommandBuffers.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         using var pool = new Pool();
         var cb = Msg.Obj(_queue, Sel.commandBuffer);
         Objc.objc_retain(cb);
-        var enc = _freeEncoders.Count > 0 ? _freeEncoders.Pop() : new MetalEncoder(this);
-        enc.Begin(cb);
-        return enc;
+        _openCommandBuffers++;
+        return cb;
     }
+
+    /// <summary>A command buffer left its encoder (to be committed).</summary>
+    internal void CommandBufferLeft() => _openCommandBuffers--;
 
     /// <inheritdoc />
     public override void Submit(GpuCommandEncoder commands)
     {
         ThrowIfLost();
+        ArgumentNullException.ThrowIfNull(commands);
         var enc = commands as MetalEncoder ?? throw new ArgumentException("encoder belongs to another backend", nameof(commands));
         if (enc.Device != this)
         {
@@ -349,16 +373,13 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void WriteBuffer(GpuBuffer buffer, ulong offset, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
+        var b = (MetalBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopyDestination", nameof(buffer));
         }
 
-        if (offset + (ulong)data.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(data), "write extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)data.Length, nameof(data), "write extends past the end of the buffer");
 
         if (data.IsEmpty)
         {
@@ -379,7 +400,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void WriteTexture(GpuTexture texture, uint mipLevel, uint layer, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(this, texture, nameof(texture));
         ValidateSubresource(t, mipLevel, layer);
         var region = new TextureRegion(mipLevel, layer, 0, 0, 0, Math.Max(t.Width >> (int)mipLevel, 1), Math.Max(t.Height >> (int)mipLevel, 1), Math.Max(t.Depth >> (int)mipLevel, 1));
         WriteTexture(texture, region, data);
@@ -389,7 +410,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void WriteTexture(GpuTexture texture, in TextureRegion region, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(this, texture, nameof(texture));
         if ((t.Usage & TextureUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("texture was not created with TextureUsage.CopyDestination", nameof(texture));
@@ -488,16 +509,13 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void ReadBuffer(GpuBuffer buffer, ulong offset, Span<byte> destination)
     {
         ThrowIfLost();
-        var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
+        var b = (MetalBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopySource", nameof(buffer));
         }
 
-        if (offset + (ulong)destination.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(destination), "read extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)destination.Length, nameof(destination), "read extends past the end of the buffer");
 
         if (destination.IsEmpty)
         {
@@ -519,7 +537,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void ReadTexture(GpuTexture texture, uint mipLevel, uint layer, Span<byte> destination)
     {
         ThrowIfLost();
-        var t = texture as MetalTexture ?? throw new ArgumentException("texture belongs to another backend", nameof(texture));
+        var t = MetalChecks.Use<MetalTexture>(this, texture, nameof(texture));
         if ((t.Usage & TextureUsage.CopySource) == 0)
         {
             throw new ArgumentException("texture was not created with TextureUsage.CopySource", nameof(texture));
@@ -589,6 +607,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             }
         }
 
+        MarkDisposed();
         _waiter?.Dispose();
         _waiter = null;
 

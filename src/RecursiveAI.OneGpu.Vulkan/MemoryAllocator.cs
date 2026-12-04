@@ -58,10 +58,29 @@ internal sealed unsafe class MemoryAllocator
     /// <summary>Number of live sub-allocations.</summary>
     public int Allocations { get; private set; }
 
-    public MemoryAllocator(VulkanDevice device, in VkPhysicalDeviceMemoryProperties props, ulong bufferImageGranularity)
+    /// <summary>
+    /// The largest single allocation the device can ever grant: the driver's own limit, further capped by the biggest device-local memory
+    /// heap, because a request above its heap is invalid however much is free (VUID-vkAllocateMemory-pAllocateInfo-01713).
+    /// </summary>
+    public ulong LargestAllocation { get; }
+
+    public MemoryAllocator(VulkanDevice device, in VkPhysicalDeviceMemoryProperties props, ulong bufferImageGranularity, ulong driverMaxAllocation)
     {
         _device = device;
         _props = props;
+        ulong local = 0, any = 0;
+        for (var i = 0; i < props.memoryTypeCount; i++)
+        {
+            var heap = props.memoryHeaps[(int)props.memoryTypes[i].heapIndex].size;
+            any = Math.Max(any, heap);
+            if ((props.memoryTypes[i].propertyFlags & VkMemoryPropertyFlagBits.DeviceLocal) != 0)
+            {
+                local = Math.Max(local, heap);
+            }
+        }
+
+        var limit = local != 0 ? local : any;
+        LargestAllocation = driverMaxAllocation != 0 ? Math.Min(driverMaxAllocation, limit) : limit;
         _granularity = Math.Max(bufferImageGranularity, 1);
         _pools = new List<Block>[props.memoryTypeCount];
         for (var i = 0; i < _pools.Length; i++)
@@ -101,6 +120,14 @@ internal sealed unsafe class MemoryAllocator
     public MemoryAllocation Allocate(in VkMemoryRequirements req, MemoryKind kind)
     {
         var type = PickType(req.memoryTypeBits, kind);
+        var heapSize = _props.memoryHeaps[(int)_props.memoryTypes[(int)type].heapIndex].size;
+        if (req.size > heapSize || (req.size > LargestAllocation && kind == MemoryKind.DeviceLocal))
+        {
+            // Refused here, before the driver: a request above its heap is invalid no matter how much memory is free, and the alignment
+            // arithmetic below would wrap for sizes near 2^64.
+            throw new GpuOutOfMemoryException($"a resource of {req.size} bytes is larger than the memory heap it needs ({heapSize} bytes)", req.size);
+        }
+
         var pool = _pools[type];
         var align = Math.Max(req.alignment, _granularity);
         var size = AlignUp(req.size, align);
