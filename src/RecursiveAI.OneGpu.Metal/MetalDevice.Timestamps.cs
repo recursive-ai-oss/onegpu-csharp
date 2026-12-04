@@ -129,6 +129,12 @@ internal sealed unsafe partial class MetalDevice
             }
         }
 
+        // A pass recorded but never submitted has produced nothing to read.
+        if (set.PendingSerial == ulong.MaxValue)
+        {
+            return false;
+        }
+
         // The samples are final once the last submission that records into the set has completed.
         Poll();
         if (_inflight.Count > 0 && _inflight.Peek().Serial <= set.PendingSerial)

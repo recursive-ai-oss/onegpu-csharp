@@ -161,16 +161,13 @@ internal sealed unsafe partial class VulkanDevice
     public override ValueTask ReadBufferAsync(GpuBuffer buffer, ulong offset, Memory<byte> destination)
     {
         ThrowIfLost();
-        var b = (VulkanBuffer)buffer;
+        var b = (VulkanBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopySource", nameof(buffer));
         }
 
-        if (offset + (ulong)destination.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(destination), "read extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)destination.Length, nameof(destination), "read extends past the end of the buffer");
 
         if (destination.IsEmpty)
         {

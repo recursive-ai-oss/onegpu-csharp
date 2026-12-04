@@ -254,6 +254,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void Submit(GpuCommandEncoder commands)
     {
         ThrowIfLost();
+        ArgumentNullException.ThrowIfNull(commands);
         var enc = commands as MetalEncoder ?? throw new ArgumentException("encoder belongs to another backend", nameof(commands));
         if (enc.Device != this)
         {
@@ -349,16 +350,13 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void WriteBuffer(GpuBuffer buffer, ulong offset, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
+        var b = (MetalBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopyDestination", nameof(buffer));
         }
 
-        if (offset + (ulong)data.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(data), "write extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)data.Length, nameof(data), "write extends past the end of the buffer");
 
         if (data.IsEmpty)
         {
@@ -488,16 +486,13 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
     public override void ReadBuffer(GpuBuffer buffer, ulong offset, Span<byte> destination)
     {
         ThrowIfLost();
-        var b = buffer as MetalBuffer ?? throw new ArgumentException("buffer belongs to another backend", nameof(buffer));
+        var b = (MetalBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((b.Usage & BufferUsage.CopySource) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopySource", nameof(buffer));
         }
 
-        if (offset + (ulong)destination.Length > b.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(destination), "read extends past the end of the buffer");
-        }
+        GpuChecks.Range(b.Size, offset, (ulong)destination.Length, nameof(destination), "read extends past the end of the buffer");
 
         if (destination.IsEmpty)
         {
@@ -589,6 +584,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             }
         }
 
+        MarkDisposed();
         _waiter?.Dispose();
         _waiter = null;
 

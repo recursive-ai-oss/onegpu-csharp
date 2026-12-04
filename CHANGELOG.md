@@ -2,6 +2,34 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- Bad sizes, offsets, lifetimes and objects from another device are refused with a typed exception before they reach the driver. The
+  conformance kit [onegpu-kit](https://github.com/recursive-ai-oss/onegpu-kit) found inputs that made the Vulkan validation layer report
+  errors and ended the process on a software driver:
+  - Reads, writes and copies check `offset + length` without wrapping (an offset or length near 2^64 used to pass the bounds check).
+    Indirect dispatch and draw ranges, texture/buffer copies and WebGPU copies are checked the same way.
+  - Direct `Dispatch` refuses a workgroup count above `GpuComputeCapabilities.MaxWorkgroupCount` on any axis (`GpuUnsupportedException`).
+  - `BindGroupEntry` offsets must be aligned and inside the buffer, and a dynamic offset that moves a range past the end of its buffer is
+    refused (`ArgumentException`).
+  - A buffer or texture larger than the device's memory heap is refused (`GpuUnsupportedException` or `GpuOutOfMemoryException`) instead of being
+    passed to `vkAllocateMemory`; a refused allocation no longer leaves a Vulkan buffer or image behind. `MaxBufferBytes` now reports the
+    largest allocation the device's memory can hold.
+  - A disposed buffer, texture, bind group or pipeline, and any call on a disposed device, throw `ObjectDisposedException` instead of reaching
+    freed objects or ending the process.
+  - A buffer, texture, bind group, pipeline or command encoder from another `GpuDevice` throws `ArgumentException`.
+  - `Dispose` after a device loss (including `SimulateLoss`) no longer destroys objects a still-running submission uses: it waits for the
+    submission for up to the no-progress limit and otherwise leaves the destruction to a background thread that waits first.
+  - `ConvKernels.Scratch`, `ColumnElements`, `AccumulatorElements` and `DescribeVariant` check the shape and throw `GpuKernelShapeException`
+    for a hostile one; a divide-by-zero in the convolution planner could escape before.
+
+### Fixed
+
+- `CopyBuffer` with a size of 0 records nothing (a zero-sized copy region is invalid for Vulkan).
+- Metal: `TryReadTimestamps` returns false for a timed pass that was recorded but never submitted.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added

@@ -23,8 +23,11 @@ internal sealed class WebBuffer : GpuBuffer, IWebGpuObject
 
     public int Id { get; }
 
+    internal override GpuDevice? OwnerDevice => _device;
+
     public override void Dispose()
     {
+        MarkDisposed();
         if (!_disposed)
         {
             _disposed = true;

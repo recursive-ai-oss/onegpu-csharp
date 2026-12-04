@@ -30,8 +30,11 @@ internal sealed class MetalBuffer : GpuBuffer
         _owner?.BufferCreated(desc.Size);
     }
 
+    internal override GpuDevice? OwnerDevice => _owner;
+
     public override void Dispose()
     {
+        MarkDisposed();
         if (Handle == 0)
         {
             return;
@@ -239,6 +242,10 @@ internal struct BoundBinding
     public int DynamicIndex;
     public nint[] Handles;
     public ulong[] Offsets;
+
+    /// <summary>For a dynamic buffer binding: the size of the buffer and the explicit range size, so a dynamic offset can be checked against them.</summary>
+    public ulong BufferSize;
+    public ulong RangeSize;
 }
 
 internal sealed class MetalBindGroup : GpuBindGroup
@@ -259,6 +266,7 @@ internal sealed class MetalBindGroup : GpuBindGroup
 
     public override void Dispose()
     {
+        MarkDisposed();
         if (_disposed)
         {
             return;

@@ -11,7 +11,8 @@
 - Element types: `float` and `Half` (half in and out, float32 accumulation). Pooling and resize also move any 32-bit or 16-bit element bit-for-bit where the operation copies.
 - A problem struct (`ConvProblem`, `ConvTransposeProblem`, `PoolProblem`, `ResizeProblem`) carries the shape, explicit pads, dilation, groups, the fused activation and element
   offsets. `WithAutoPad` and `GpuWindow.OutputExtent` / `TransposeOutputExtent` turn ONNX `auto_pad`, `output_padding` and `output_shape` into pads and output sizes. Sizes are
-  checked with `checked` arithmetic and the device's limits before anything is recorded.
+  checked with `checked` arithmetic and the device's limits before anything is recorded. The sizing helpers (`Scratch`, `ColumnElements`, `AccumulatorElements`, `DescribeVariant`) check the shape the same way, so a hostile shape
+  gets a `GpuKernelShapeException` there too and never an arithmetic exception from the shape math.
 - Fused into the last pass, in this order, each step rounded in float32: sum, bias, residual addition, activation. Activations fused into the matrix kernel: identity, tanh, sigmoid,
   relu, silu, hard-sigmoid, hard-swish, clip, leaky-relu; any other `GpuUnaryOp` runs as one extra element-wise pass.
 - Scratch (the column matrix of the unfold variants and, for half, float32 accumulators) is supplied by the caller as a buffer **and an element offset** (`columns`/`columnsOffset`,

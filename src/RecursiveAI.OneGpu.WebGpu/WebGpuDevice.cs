@@ -326,6 +326,8 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override void Submit(GpuCommandEncoder commands)
     {
+        ThrowIfLost();
+        ArgumentNullException.ThrowIfNull(commands);
         var e = (WebEncoder)commands;
         e.Finish(_stream);
         Flush();
@@ -335,16 +337,13 @@ internal sealed class WebGpuDevice : GpuDevice
     public override void WriteBuffer(GpuBuffer buffer, ulong offset, ReadOnlySpan<byte> data)
     {
         ThrowIfLost();
-        var wb = (WebBuffer)buffer;
+        var wb = (WebBuffer)GpuChecks.Use(this, buffer, nameof(buffer));
         if ((wb.Usage & BufferUsage.CopyDestination) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopyDestination", nameof(buffer));
         }
 
-        if (offset + (ulong)data.Length > wb.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(data), "write extends past the end of the buffer");
-        }
+        GpuChecks.Range(wb.Size, offset, (ulong)data.Length, nameof(data), "write extends past the end of the buffer");
 
         if (data.IsEmpty)
         {
@@ -394,15 +393,14 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override async ValueTask ReadBufferAsync(GpuBuffer buffer, ulong offset, Memory<byte> destination)
     {
+        ThrowIfLost();
+        GpuChecks.Use(this, buffer, nameof(buffer));
         if ((buffer.Usage & BufferUsage.CopySource) == 0)
         {
             throw new ArgumentException("buffer was not created with BufferUsage.CopySource", nameof(buffer));
         }
 
-        if (offset + (ulong)destination.Length > buffer.Size)
-        {
-            throw new ArgumentOutOfRangeException(nameof(destination), "read extends past the end of the buffer");
-        }
+        GpuChecks.Range(buffer.Size, offset, (ulong)destination.Length, nameof(destination), "read extends past the end of the buffer");
 
         Flush();
         var ticket = await ReadOrLost(() => Js.ReadBuffer(Context, ((WebBuffer)buffer).Id, offset, destination.Length)).ConfigureAwait(true);
@@ -480,6 +478,7 @@ internal sealed class WebGpuDevice : GpuDevice
             }
         }
 
+        MarkDisposed();
         _disposed = true;
     }
 }

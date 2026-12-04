@@ -351,11 +351,21 @@ internal sealed unsafe partial class MetalDevice
                         for (var k = 0; k < count; k++)
                         {
                             var buffer = count > 1 || e.Buffers is not null ? ElementOf(e.Buffers, k, count, d.Binding, "Buffers") : e.Buffer;
-                            var b = buffer as MetalBuffer ?? throw new ArgumentException($"binding {d.Binding} needs a buffer", nameof(entries));
+                            if (buffer is null)
+                            {
+                                throw new ArgumentException($"binding {d.Binding} needs a buffer", nameof(entries));
+                            }
+
+                            var b = (MetalBuffer)GpuChecks.Use(this, buffer, nameof(entries));
                             if ((b.Usage & need) == 0)
                             {
                                 throw new ArgumentException($"buffer at binding {d.Binding} lacks BufferUsage.{need}", nameof(entries));
                             }
+
+                            // The offset must respect the device's alignment and the range must stay inside the buffer.
+                            GpuChecks.BindRange(b, count > 1 || e.Buffers is not null ? 0 : e.Offset, e.Size, _caps.Compute.StorageBufferOffsetAlignment, d.Binding, nameof(entries));
+                            bb.BufferSize = b.Size;
+                            bb.RangeSize = e.Size;
 
                             bb.Handles[k] = Objc.objc_retain(b.Handle);
                             retained.Add(bb.Handles[k]);

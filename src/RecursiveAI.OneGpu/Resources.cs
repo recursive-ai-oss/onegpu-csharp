@@ -8,6 +8,16 @@ public abstract class GpuObject : IDisposable
 
     /// <summary>Name shown in debugging tools, if one was given.</summary>
     public string? Label { get; protected init; }
+
+    int _disposed;
+
+    /// <summary>True once <see cref="Dispose"/> has been called; backends set it first thing, so a later use is refused before it reaches the driver.</summary>
+    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    internal void MarkDisposed() => Volatile.Write(ref _disposed, 1);
+
+    /// <summary>The device that made this object, or null when the backend does not say; calls that mix objects of two devices are refused.</summary>
+    internal virtual GpuDevice? OwnerDevice => null;
 }
 
 /// <summary>A block of GPU memory.</summary>
