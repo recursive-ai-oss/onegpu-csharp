@@ -146,6 +146,7 @@ internal sealed unsafe partial class VulkanDevice
             sharingMode = VkSharingMode.Exclusive,
             initialLayout = VkImageLayout.Undefined,
         };
+        CheckImageLimits(in ci, desc);
         VkImage image;
         Check(Fns.vkCreateImage(Handle, &ci, null, &image), "vkCreateImage");
         Own(VkObjectType.Image, (ulong)image.Value);
@@ -175,6 +176,38 @@ internal sealed unsafe partial class VulkanDevice
         var needsView = (usage & (VkImageUsageFlagBits.Sampled | VkImageUsageFlagBits.Storage | VkImageUsageFlagBits.ColorAttachment | VkImageUsageFlagBits.DepthStencilAttachment)) != 0;
         var view = needsView ? CreateView(image, desc.Format, aspect, desc.MipLevels, desc.ArrayLayers, desc.Dimension) : default;
         return new VulkanTexture(this, image, view, alloc, desc, false);
+    }
+
+    /// <summary>
+    /// Refuses an image the driver reports it cannot create for this format, usage and flags (extent, mip levels, layers, sample count,
+    /// total size), so the request never reaches vkCreateImage.
+    /// </summary>
+    void CheckImageLimits(in VkImageCreateInfo ci, in TextureDesc desc)
+    {
+        VkImageFormatProperties p;
+        var r = InstanceFns.vkGetPhysicalDeviceImageFormatProperties(_physical, ci.format, ci.imageType, ci.tiling, ci.usage, ci.flags, &p);
+        if (r == VkResult.ErrorFormatNotSupported)
+        {
+            throw new GpuUnsupportedException($"{Adapter.Name} cannot create a {desc.Format} texture with these usages", "TextureFormat", desc.Format.ToString(), "not offered");
+        }
+
+        Check(r, "vkGetPhysicalDeviceImageFormatProperties");
+        // One byte-exact bound: every level, layer and sample, tightly packed. Drivers pad, so this can only undercount.
+        var total = 0UL;
+        for (var level = 0u; level < desc.MipLevels; level++)
+        {
+            total = checked(total + GpuDevice.LevelByteSize(desc.Format, desc.Width, desc.Height, desc.Depth, level));
+        }
+
+        total = checked(total * desc.ArrayLayers * desc.SampleCount);
+        if (ci.extent.width > p.maxExtent.width || ci.extent.height > p.maxExtent.height || ci.extent.depth > p.maxExtent.depth
+            || ci.mipLevels > p.maxMipLevels || ci.arrayLayers > p.maxArrayLayers
+            || (p.sampleCounts & ci.samples) == 0 || total > p.maxResourceSize)
+        {
+            throw new GpuUnsupportedException(
+                $"texture {desc.Width}x{desc.Height}x{desc.Depth}, {desc.MipLevels} mips, {desc.ArrayLayers} layers, {desc.SampleCount} samples of {desc.Format} exceeds what {Adapter.Name} can create for this format and usage",
+                "TextureSize", $"extent up to {p.maxExtent.width}x{p.maxExtent.height}x{p.maxExtent.depth}, {p.maxMipLevels} mips, {p.maxArrayLayers} layers, {p.maxResourceSize} bytes", $"{total} bytes");
+        }
     }
 
     internal VkImageView CreateView(VkImage image, GpuFormat format, VkImageAspectFlagBits aspect, uint mips, uint layers, TextureDimension dimension = TextureDimension.D2)

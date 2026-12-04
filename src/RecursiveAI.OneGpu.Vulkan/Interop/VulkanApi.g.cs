@@ -3274,6 +3274,16 @@ internal unsafe struct VkExtent3D
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkImageFormatProperties
+{
+    public VkExtent3D maxExtent;
+    public uint maxMipLevels;
+    public uint maxArrayLayers;
+    public VkSampleCountFlagBits sampleCounts;
+    public ulong maxResourceSize;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VkFormatProperties
 {
     public VkFormatFeatureFlagBits linearTilingFeatures;
@@ -4492,6 +4502,7 @@ internal sealed unsafe class VkInstanceFns
     public delegate* unmanaged<VkPhysicalDevice, uint*, VkCooperativeMatrixPropertiesKHR*, VkResult> vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceFeatures2*, void> vkGetPhysicalDeviceFeatures2;
     public delegate* unmanaged<VkPhysicalDevice, VkFormat, VkFormatProperties*, void> vkGetPhysicalDeviceFormatProperties;
+    public delegate* unmanaged<VkPhysicalDevice, VkFormat, VkImageType, VkImageTiling, VkImageUsageFlagBits, VkImageCreateFlagBits, VkImageFormatProperties*, VkResult> vkGetPhysicalDeviceImageFormatProperties;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*, void> vkGetPhysicalDeviceMemoryProperties;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties*, void> vkGetPhysicalDeviceProperties;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties2*, void> vkGetPhysicalDeviceProperties2;
@@ -4516,6 +4527,7 @@ internal sealed unsafe class VkInstanceFns
         vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR = (delegate* unmanaged<VkPhysicalDevice, uint*, VkCooperativeMatrixPropertiesKHR*, VkResult>)get(handle, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR\0"u8.GetPointer());
         vkGetPhysicalDeviceFeatures2 = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceFeatures2*, void>)get(handle, "vkGetPhysicalDeviceFeatures2\0"u8.GetPointer());
         vkGetPhysicalDeviceFormatProperties = (delegate* unmanaged<VkPhysicalDevice, VkFormat, VkFormatProperties*, void>)get(handle, "vkGetPhysicalDeviceFormatProperties\0"u8.GetPointer());
+        vkGetPhysicalDeviceImageFormatProperties = (delegate* unmanaged<VkPhysicalDevice, VkFormat, VkImageType, VkImageTiling, VkImageUsageFlagBits, VkImageCreateFlagBits, VkImageFormatProperties*, VkResult>)get(handle, "vkGetPhysicalDeviceImageFormatProperties\0"u8.GetPointer());
         vkGetPhysicalDeviceMemoryProperties = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*, void>)get(handle, "vkGetPhysicalDeviceMemoryProperties\0"u8.GetPointer());
         vkGetPhysicalDeviceProperties = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties*, void>)get(handle, "vkGetPhysicalDeviceProperties\0"u8.GetPointer());
         vkGetPhysicalDeviceProperties2 = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties2*, void>)get(handle, "vkGetPhysicalDeviceProperties2\0"u8.GetPointer());

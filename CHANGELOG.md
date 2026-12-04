@@ -23,6 +23,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - A buffer or texture larger than the device's memory heap is refused (`GpuUnsupportedException` or `GpuOutOfMemoryException`) instead of being
     passed to `vkAllocateMemory`; a refused allocation no longer leaves a Vulkan buffer or image behind. `MaxBufferBytes` now reports the
     largest allocation the device's memory can hold.
+  - Vulkan textures are checked against the driver's limits for their format and usage (extent, mip levels, layers, samples, total size) and
+    refused with `GpuUnsupportedException` before `vkCreateImage`.
   - A disposed buffer, texture, bind group or pipeline, and any call on a disposed device, throw `ObjectDisposedException` instead of reaching
     freed objects or ending the process.
   - A buffer, texture, bind group, pipeline or command encoder from another `GpuDevice` throws `ArgumentException`.
