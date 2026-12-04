@@ -9,10 +9,23 @@ namespace RecursiveAI.OneGpu.Vulkan.Tests;
 /// </summary>
 public sealed class ShaderAdmissionTests
 {
+    // SPIR-V is the Vulkan backend's input; Metal and WebGPU take MSL and WGSL, so these tests have nothing to say there.
+    static GpuFixture Open()
+    {
+        var gpu = new GpuFixture();
+        if (gpu.Device.Backend != GpuBackend.Vulkan)
+        {
+            gpu.Dispose();
+            Assert.Skip("SPIR-V is the Vulkan backend's input");
+        }
+
+        return gpu;
+    }
+
     [Fact]
     public void AModuleThatIsOnlyAHeaderIsRefusedBeforeTheDriver()
     {
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
         var header = new SpirvModules().ToBytes(1);
         Assert.Throws<ArgumentException>(() => gpu.Device.CreateShader(ShaderStage.Compute, header, "main"));
     }
@@ -20,7 +33,7 @@ public sealed class ShaderAdmissionTests
     [Fact]
     public void AModuleCutInTheMiddleOfAnInstructionIsRefusedBeforeTheDriver()
     {
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
         var good = SpirvModules.Compute();
         Assert.Throws<ArgumentException>(() => gpu.Device.CreateShader(ShaderStage.Compute, good.AsSpan(0, good.Length - 12), "main"));
         Assert.Throws<ArgumentException>(() => gpu.Device.CreateShader(ShaderStage.Compute, good.AsSpan(0, 28), "main"));
@@ -29,7 +42,7 @@ public sealed class ShaderAdmissionTests
     [Fact]
     public void AWellFormedModuleBecomesAShaderAndANameItDoesNotHaveIsRefused()
     {
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
         var module = SpirvModules.Compute("run");
         using (var shader = gpu.Device.CreateShader(ShaderStage.Compute, module, "run"))
         {
@@ -43,7 +56,7 @@ public sealed class ShaderAdmissionTests
     [Fact]
     public void ACapabilityNoDeviceEnablesIsRefusedByName()
     {
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
 
         // Tessellation (capability 3) needs a feature this library never switches on.
         var e = Assert.Throws<GpuUnsupportedException>(() => gpu.Device.CreateShader(ShaderStage.Compute, SpirvModules.Compute(capabilities: [3]), "main"));
@@ -54,7 +67,7 @@ public sealed class ShaderAdmissionTests
     [Fact]
     public void AnExtensionTheDeviceDoesNotOfferIsRefusedByName()
     {
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
         var e = Assert.Throws<GpuUnsupportedException>(() => gpu.Device.CreateShader(ShaderStage.Compute, SpirvModules.Compute(extensions: ["SPV_NV_mesh_shader"]), "main"));
         Assert.Equal("SPV_NV_mesh_shader", e.Capability);
     }
@@ -62,7 +75,7 @@ public sealed class ShaderAdmissionTests
     [Fact]
     public void CooperativeMatrixIsAcceptedOnlyWhereTheDeviceEnabledIt()
     {
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
         var features = gpu.Device.Capabilities.Compute.ShaderFeatures;
         if ((features & OneShader.Reflection.DeviceFeatures.CooperativeMatrix) != 0 && (features & OneShader.Reflection.DeviceFeatures.VulkanMemoryModel) != 0)
         {
@@ -81,7 +94,7 @@ public sealed class ShaderAdmissionTests
     public void ACooperativeMatrixShapeTheDeviceDoesNotListIsRefusedBeforeTheDriver()
     {
         // A 3x7 matrix is a shape no device lists. Some drivers crash compiling a pipeline with a matrix type they do not list.
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
         var e = Assert.Throws<GpuUnsupportedException>(() => gpu.Device.CreateShader(ShaderStage.Compute, SpirvModules.CooperativeMatrix(3, 7, 0), "main"));
         Assert.True(e.Capability is "CooperativeMatrixKHR" or "CooperativeMatrixShape" or "VulkanMemoryModel", e.Capability);
     }
@@ -89,7 +102,7 @@ public sealed class ShaderAdmissionTests
     [Fact]
     public void FullSubgroupsNeedAWorkgroupOfWholeSubgroups()
     {
-        using var gpu = new GpuFixture();
+        using var gpu = Open();
         var d = gpu.Device;
         if (!d.Capabilities.Compute.FullSubgroups)
         {
