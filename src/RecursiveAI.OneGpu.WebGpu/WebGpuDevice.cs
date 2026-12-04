@@ -18,6 +18,12 @@ internal sealed class WebGpuDevice : GpuDevice
     private int _nextId = 1;
     private bool _disposed;
 
+    // Commands name objects by handle and only run when their encoder is submitted, and the browser forbids using a destroyed object. A
+    // resource released while an encoder is open (Vulkan defers the same way) is destroyed after the next submitted encoder's commands.
+    // An encoder that is never submitted only delays destruction until the next submit, so nothing leaks for good.
+    private readonly OpStream _deferred = new();
+    private int _openEncoders;
+
     public WebGpuDevice(GpuAdapterInfo adapter, GpuCapabilities caps, int context)
     {
         _adapter = adapter;
@@ -100,7 +106,16 @@ internal sealed class WebGpuDevice : GpuDevice
             return;
         }
 
-        _stream.U(Op.Destroy).U(id).U(kind);
+        (_openEncoders > 0 ? _deferred : _stream).U(Op.Destroy).U(id).U(kind);
+    }
+
+    private void ReleaseDeferred()
+    {
+        if (_deferred.Length > 0)
+        {
+            _stream.Append(_deferred);
+            _deferred.Clear();
+        }
     }
 
     /// <inheritdoc />
@@ -320,6 +335,7 @@ internal sealed class WebGpuDevice : GpuDevice
     public override GpuCommandEncoder BeginCommands()
     {
         ThrowIfLost();
+        _openEncoders++;
         return new WebEncoder(this);
     }
 
@@ -330,6 +346,12 @@ internal sealed class WebGpuDevice : GpuDevice
         ArgumentNullException.ThrowIfNull(commands);
         var e = (WebEncoder)commands;
         e.Finish(_stream);
+        if (_openEncoders > 0)
+        {
+            _openEncoders--;
+        }
+
+        ReleaseDeferred();
         Flush();
     }
 
@@ -450,7 +472,9 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override string[] TakeValidationMessages()
     {
-        if (!IsLost)
+        // After Dispose the final flush has already run and its messages are buffered in the script; reading them needs no GPU work,
+        // and Vulkan and Metal also return what teardown produced.
+        if (!IsLost && !_disposed)
         {
             Flush();
         }
@@ -471,6 +495,8 @@ internal sealed class WebGpuDevice : GpuDevice
         {
             try
             {
+                _openEncoders = 0;
+                ReleaseDeferred();
                 Flush();
             }
             catch (GpuDeviceLostException)

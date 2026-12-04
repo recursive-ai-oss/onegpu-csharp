@@ -83,6 +83,72 @@ public static partial class Runner
         ["ReportNamesGpuTimeForPasses"] = "timestamp queries cannot be read without blocking",
     };
 
+    /// <summary>
+    /// The runs of a type's tests: one per <c>[Fact]</c>, and one per row of a <c>[Theory]</c> whose rows come from <c>[MemberData]</c>
+    /// (a static property, field or method of the same type).
+    /// </summary>
+    private static IEnumerable<(MethodInfo Method, string Name, object?[]? Args)> Cases(Type type, string filter)
+    {
+        const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        foreach (var m in type.GetMethods(All))
+        {
+            var baseName = type.Name + "." + m.Name;
+            if (m.GetCustomAttribute<FactAttribute>() is null)
+            {
+                continue;
+            }
+
+            if (m.GetCustomAttribute<TheoryAttribute>() is null)
+            {
+                if (baseName.Contains(filter, StringComparison.Ordinal))
+                {
+                    yield return (m, baseName, null);
+                }
+            }
+            else
+            {
+
+                var rows = new List<object?[]>();
+                foreach (var member in m.GetCustomAttributes<MemberDataAttribute>())
+                {
+                    object? data = null;
+                    var name = member.MemberName;
+                    if (type.GetProperty(name, All) is { } prop)
+                    {
+                        data = prop.GetValue(null);
+                    }
+                    else if (type.GetField(name, All) is { } field)
+                    {
+                        data = field.GetValue(null);
+                    }
+                    else if (type.GetMethod(name, All) is { } method)
+                    {
+                        data = method.Invoke(null, member.Arguments);
+                    }
+
+                    foreach (var row in (System.Collections.IEnumerable)data!)
+                    {
+                        rows.Add(row switch
+                        {
+                            ITheoryDataRow r => r.GetData(),
+                            object?[] a => a,
+                            _ => throw new InvalidOperationException("unsupported theory row type " + row?.GetType()),
+                        });
+                    }
+                }
+
+                foreach (var row in rows)
+                {
+                    var rowName = baseName + "(" + string.Join(", ", row) + ")";
+                    if (rowName.Contains(filter, StringComparison.Ordinal))
+                    {
+                        yield return (m, rowName, row);
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>Runs the shared tests whose names contain <paramref name="filter"/> and returns a JSON report.</summary>
     [JSExport]
     public static async Task<string> Run(string filter)
@@ -100,15 +166,10 @@ public static partial class Runner
             int passed = 0, failed = 0, skipped = 0;
             foreach (var type in typeof(Runner).Assembly.GetTypes().OrderBy(t => t.FullName, StringComparer.Ordinal))
             {
-                foreach (var m in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                foreach (var (m, testName, args) in Cases(type, filter))
                 {
-                    if (m.GetCustomAttribute<FactAttribute>() is null || !(type.Name + "." + m.Name).Contains(filter, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
                     w.WriteStartObject();
-                    w.WriteString("name", type.Name + "." + m.Name);
+                    w.WriteString("name", testName);
                     if (Skipped.TryGetValue(m.Name, out var why))
                     {
                         skipped++;
@@ -124,7 +185,7 @@ public static partial class Runner
                     try
                     {
                         var instance = m.IsStatic ? null : Activator.CreateInstance(type, nonPublic: true);
-                        if (m.Invoke(instance, null) is Task task)
+                        if (m.Invoke(instance, args) is Task task)
                         {
                             await task.ConfigureAwait(true);
                         }

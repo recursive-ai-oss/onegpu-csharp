@@ -44,6 +44,34 @@ public sealed class ComputeTests
     }
 
     [Fact]
+    public async Task AKernelDisposedWhileItsCommandsAreStillUnsubmittedStillRuns()
+    {
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        using var ba = d.CreateBuffer<uint>([1u, 2, 3, 4]);
+        using var bb = d.CreateBuffer<uint>([10u, 20, 30, 40]);
+        using var bs = d.CreateBuffer<uint>(4);
+        var kernel = AddUintKernel(d);
+        var group = kernel.CreateBindGroup(d, 0, [BindGroupEntry.ForBuffer(0, ba.Buffer), BindGroupEntry.ForBuffer(1, bb.Buffer), BindGroupEntry.ForBuffer(2, bs.Buffer)]);
+        var enc = d.BeginCommands();
+        var pass = enc.BeginComputePass();
+        pass.SetPipeline(kernel.Pipeline);
+        pass.SetBindGroup(0, group);
+        pass.SetPushConstants(0, BitConverter.GetBytes(4u));
+        var (x, y, z) = kernel.GroupsFor(4);
+        pass.Dispatch(x, y, z);
+        pass.EndPass();
+
+        // Releasing the kernel and its group before the submit must not remove them from under the recorded commands.
+        group.Dispose();
+        kernel.Dispose();
+        d.Submit(enc);
+        var sum = new uint[4];
+        await bs.ReadAsync(sum);
+        Assert.Equal(new uint[] { 11, 22, 33, 44 }, sum);
+    }
+
+    [Fact]
     public async Task VectorAddOfIntegersMatchesTheCpuBitForBit()
     {
         using var gpu = new GpuFixture();

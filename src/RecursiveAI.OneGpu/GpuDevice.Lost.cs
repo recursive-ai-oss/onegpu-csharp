@@ -68,7 +68,7 @@ public abstract partial class GpuDevice
     /// Marks the device lost as if the driver had reported it: <see cref="IsLost"/> and <see cref="LostError"/> are set,
     /// <see cref="Lost"/> is raised once on the calling thread, a wait in progress on another thread ends with the exception, and every later
     /// call that needs the GPU throws <see cref="GpuDeviceLostException"/> with <see cref="GpuDeviceLostReason.Simulated"/>.
-    /// <see cref="Dispose"/> still works and does not wait for the GPU. For testing a consumer's device-loss handling. Does nothing if the
+    /// <see cref="Dispose"/> still works: it waits for work still running on the GPU only up to the no-progress limit, then leaves the teardown to a background thread. For testing a consumer's device-loss handling. Does nothing if the
     /// device is already lost. Safe to call from any thread.
     /// </summary>
     public void SimulateLoss() => OnSimulateLoss();

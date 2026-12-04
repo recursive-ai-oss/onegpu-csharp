@@ -36,6 +36,27 @@ internal static class LossDevices
 public sealed class DeviceLossCommonTests
 {
     [Fact]
+    public async Task ValidationMessagesCanBeTakenAfterDisposeWithoutThrowing()
+    {
+        var d = await LossDevices.CreateAsync();
+        var buffer = d.CreateBuffer<uint>([1u, 2, 3, 4]);
+        d.WaitIdle();
+        Assert.Empty(d.TakeValidationMessages());
+        buffer.Dispose();
+        d.Dispose();
+
+        // The device is gone, so nothing is flushed, but reading what was buffered is still allowed, twice.
+        Assert.Empty(d.TakeValidationMessages());
+        Assert.Empty(d.TakeValidationMessages());
+        Assert.False(d.IsLost);
+        Assert.Null(d.LostError);
+        _ = d.Capabilities;
+        _ = d.Adapter;
+        _ = d.MemoryStats;
+        Assert.Throws<ObjectDisposedException>(() => d.BeginCommands());
+    }
+
+    [Fact]
     public async Task ASimulatedLossRaisesOnceAndStopsEveryGpuCall()
     {
         var d = await LossDevices.CreateAsync();

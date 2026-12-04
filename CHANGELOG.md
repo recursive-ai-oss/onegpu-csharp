@@ -2,6 +2,14 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- WebGPU: a buffer, texture, pipeline or other resource disposed after commands using it were recorded but before they were submitted is now destroyed after those commands run, not before (the browser failed the submit, for example with "not of type GPUComputePipeline"). Vulkan and Metal already deferred this way.
+- Documentation: `SimulateLoss` and the changelog no longer say `Dispose` never waits for the GPU after a loss; since 1.1.1 it waits for running work up to the no-progress limit (see `docs/compute.md`).
+- WebGPU: `TakeValidationMessages` after `Dispose` returns the buffered messages again instead of throwing `ObjectDisposedException` (a 1.1.1 regression; Vulkan and Metal were not affected).
+
 ## [1.1.1] - 2026-12-04
 
 ### Security
@@ -11,10 +19,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   order, an unclosed function) with `ArgumentException`, and a module that declares a capability or extension the device did not enable (such as
   `CooperativeMatrixKHR` on a device without cooperative matrices) with `GpuUnsupportedException` whose `Capability` names it. Before, such
   modules went to `vkCreateShaderModule`, where some drivers crash. The entry point named in the call must exist in the module for the stage.
-  Found by the onegpu-kit conformance kit.
-- Bad sizes, offsets, lifetimes and objects from another device are refused with a typed exception before they reach the driver. The
-  conformance kit onegpu-kit found inputs that made the Vulkan validation layer report
-  errors and ended the process on a software driver:
+  Found by conformance testing.
+- Bad sizes, offsets, lifetimes and objects from another device are refused with a typed exception before they reach the driver. Conformance testing
+  found inputs that made the Vulkan validation layer report errors and ended the process on a software driver:
   - Reads, writes and copies check `offset + length` without wrapping (an offset or length near 2^64 used to pass the bounds check).
     Indirect dispatch and draw ranges, texture/buffer copies and WebGPU copies are checked the same way.
   - Direct `Dispatch` refuses a workgroup count above `GpuComputeCapabilities.MaxWorkgroupCount` on any axis (`GpuUnsupportedException`).
@@ -53,7 +60,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Device loss is reported instead of waited on forever. `GpuDevice.IsLost`, `GpuDevice.LostError` and the `GpuDevice.Lost` event (raised
   once, on the thread that found the loss; late subscribers are called at once), `GpuDeviceLostEventArgs`, `GpuDeviceLostReason` and
   `GpuDeviceLostException.Reason`. After a loss every call that needs the GPU throws `GpuDeviceLostException` at once, and `Dispose` never
-  waits for the GPU.
+  waits for the GPU (changed in 1.1.1: see above).
 - Vulkan: every wait for submitted work (`Submit` throttle, `WaitIdle`, reads, asynchronous readback, `Dispose`) is a loop of bounded timeline
   waits. The device is lost on `VK_ERROR_DEVICE_LOST` from any call, or when no submission finishes for `GpuDeviceOptions.LostTimeout`
   (default 10 s on hardware adapters, none on software adapters; `ONEGPU_DEVICE_LOST_TIMEOUT`; `Timeout.InfiniteTimeSpan` for the old unbounded wait).
