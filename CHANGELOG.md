@@ -13,7 +13,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   modules went to `vkCreateShaderModule`, where some drivers crash. The entry point named in the call must exist in the module for the stage.
   Found by the onegpu-kit conformance kit.
 - Bad sizes, offsets, lifetimes and objects from another device are refused with a typed exception before they reach the driver. The
-  conformance kit [onegpu-kit](https://github.com/recursive-ai-oss/onegpu-kit) found inputs that made the Vulkan validation layer report
+  conformance kit onegpu-kit found inputs that made the Vulkan validation layer report
   errors and ended the process on a software driver:
   - Reads, writes and copies check `offset + length` without wrapping (an offset or length near 2^64 used to pass the bounds check).
     Indirect dispatch and draw ranges, texture/buffer copies and WebGPU copies are checked the same way.
