@@ -7,7 +7,7 @@
   <PropertyGroup Label="Name">
     <!-- Package IDs equal project names, which all start with this prefix. The prefix is written here only. -->
     <PackagePrefix>RecursiveAI.OneGpu</PackagePrefix>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
   </PropertyGroup>
 
   <PropertyGroup Label="Output">
