@@ -201,7 +201,7 @@ internal sealed unsafe partial class MetalDevice
 
         if (source.Msl.IsEmpty)
         {
-            throw new GpuUnsupportedException($"shader {source.EntryPoint} has no Metal Shading Language code (build with OneShaderTargets including Msl)");
+            throw new GpuUnsupportedException($"shader {source.EntryPoint} has no Metal Shading Language code (build with OneShaderTargets including Msl)", nameof(ShaderSource.Msl), "Metal Shading Language source", "none given");
         }
 
         using var pool = new Pool();
