@@ -152,6 +152,7 @@ public static class WebGpu
         {
             Compute = compute,
         };
-        return new WebGpuDevice(info, caps, r.GetProperty("ctx").GetInt32());
+        var uniformAlignment = Limit("minUniformBufferOffsetAlignment");
+        return new WebGpuDevice(info, caps, r.GetProperty("ctx").GetInt32(), uniformAlignment == 0 ? 256 : uniformAlignment);
     }
 }

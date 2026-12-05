@@ -91,20 +91,21 @@ internal static class Validate
     }
 
     /// <summary>Checks a bind group against its layout and returns how many dynamic offsets it takes.</summary>
-    public static int BindGroup(WebPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries)
+    public static int BindGroup(WebGpuDevice device, WebPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries, out DynamicRange[] dynamics)
     {
         if (setIndex >= layout.SetCount)
         {
             throw new ArgumentOutOfRangeException(nameof(setIndex), $"layout has {layout.SetCount} sets");
         }
 
-        var declared = layout.Bindings.Where(b => b.Set == setIndex).ToArray();
+        var declared = layout.Bindings.Where(b => b.Set == setIndex).OrderBy(b => b.Binding).ToArray();
         if (declared.Length != entries.Length)
         {
             throw new ArgumentException($"setIndex {setIndex} declares {declared.Length} bindings but {entries.Length} entries were given", nameof(entries));
         }
 
         var dynamic = 0;
+        var ranges = new List<DynamicRange>();
         foreach (var d in declared)
         {
             var found = false;
@@ -120,12 +121,17 @@ internal static class Validate
                 {
                     case ResourceKind.ConstantBuffer or ResourceKind.StorageBuffer or ResourceKind.ReadOnlyStorageBuffer:
                         var buffer = e.Buffer ?? throw new ArgumentException($"binding {d.Binding} needs a buffer", nameof(entries));
+                        GpuChecks.Use(device, buffer, nameof(entries));
                         var need = d.Kind == ResourceKind.ConstantBuffer ? BufferUsage.Uniform : BufferUsage.Storage;
                         if ((buffer.Usage & need) == 0)
                         {
                             throw new ArgumentException($"buffer at binding {d.Binding} lacks BufferUsage.{need}", nameof(entries));
                         }
 
+                        // WebGPU spec, createBindGroup: a buffer binding's offset is a multiple of minUniformBufferOffsetAlignment or
+                        // minStorageBufferOffsetAlignment and its range lies inside the buffer. The browser reports a failure of either
+                        // only later and asynchronously, so it is refused here, as the native backends do.
+                        GpuChecks.BindRange(buffer, e.Offset, e.Size, d.Kind == ResourceKind.ConstantBuffer ? device.UniformOffsetAlignment : device.Capabilities.Compute.StorageBufferOffsetAlignment, d.Binding, nameof(entries));
                         if (d.Dynamic)
                         {
                             dynamic++;
@@ -133,6 +139,8 @@ internal static class Validate
                             {
                                 throw new ArgumentException($"dynamic binding {d.Binding} needs an explicit Size: the range that moves with each offset", nameof(entries));
                             }
+
+                            ranges.Add(new DynamicRange(d.Binding, buffer, e.Offset, e.Size));
                         }
 
                         break;
@@ -158,6 +166,7 @@ internal static class Validate
             }
         }
 
+        dynamics = ranges.ToArray();
         return dynamic;
     }
 

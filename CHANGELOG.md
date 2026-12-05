@@ -2,6 +2,19 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- WebGPU: sizes, ranges and layouts the browser would reject asynchronously are refused with a typed exception before they are recorded: a buffer above `MaxBufferBytes` (`GpuUnsupportedException`), a buffer binding whose offset is misaligned or whose range leaves the buffer, a dynamic offset that moves a range past the end of its buffer, and layout entries that give one `(set, binding)` two different kinds, counts or dynamic settings (`ArgumentException`; before, a count conflict ended in a script `RangeError` and a kind conflict was accepted).
+- WebGPU: `CreateTimestampSet` throws `GpuUnsupportedException` (`Capability` is `Timestamps`) because the backend reports no timestamps, as its documentation says; it used to return a set that never read.
+- WebGPU: `CreateSwapchain` on a canvas that does not exist throws `GpuUnsupportedException` instead of a `JSException`.
+- WebGPU: a bind group set before the pipeline is no longer dropped when the pipeline's layout is another object that declares the same entries for that set ("No bind group set at group index 0").
+
+### Changed
+
+- WebGPU: a swapchain's canvas is configured with the format the browser prefers (`getPreferredCanvasFormat()`), which avoids an extra copy on every frame, and `GpuSwapchain.Format` reports it (`Rgba8Unorm` or `Bgra8Unorm`, with the `Srgb` variant when asked; before it was always `Bgra8`). Code that assumed a BGRA swapchain on the browser must read `Format`.
+
 ## [1.1.2] - 2026-12-04
 
 ### Fixed

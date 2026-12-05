@@ -109,7 +109,7 @@ start and end into consecutive slots; `TryReadTimestamps` returns nanoseconds on
   the compute pass times of a test run add up to within 2 % of the wall time of the run that held them. Metal skips the sample of a
   stage that did no work, so a render pass without draws or a compute pass without dispatches reads as zero length at the time of the pass
   before it.
-- **WebGPU** does not report timestamps.
+- **WebGPU** does not report timestamps (`Capabilities.Timestamps` is false), so `CreateTimestampSet` throws `GpuUnsupportedException` with `Capability` `Timestamps`, as it does on any device without them.
 
 ## Passes and ordering
 
@@ -244,7 +244,11 @@ about 64 buffers that were made and not committed, so the backend allows 48 such
 `RecursiveAI.OneGpu.WebGpu` ships `onegpu.js` as a static web asset. An app that references the package publishes it at
 `_content/RecursiveAI.OneGpu.WebGpu/onegpu.js`, and `WebGpu.CreateDeviceAsync` loads it and registers it as the module `onegpu`; nothing is
 copied by hand. A page that registers its own copy (`setModuleImports('onegpu', ...)`) after importing it keeps working: the script marks the
-page, and the library then does not import a second one. `tools/ci/test-web-package.sh` checks the whole path with
+page, and the library then does not import a second one. The script cannot see the page register it, so the mark is set when the script is imported; a page registers it straight after.
+
+The browser reports an invalid size, buffer range or layout only later and asynchronously, so the library refuses them first, as the native backends do: a buffer above `MaxBufferBytes` (`GpuUnsupportedException`), a bind range that is misaligned for the binding kind or leaves its buffer, a dynamic offset that moves a range past the end of its buffer, and layout entries that give one `(set, binding)` two different kinds, counts or dynamic settings (`ArgumentException`; identical entries merge). A swapchain on a canvas the page does not have throws `GpuUnsupportedException`. A swapchain's `Format` is the one the browser prefers for canvases on the device (`navigator.gpu.getPreferredCanvasFormat()`: `Rgba8Unorm` or `Bgra8Unorm`, with the `Srgb` variant when asked), so showing the canvas needs no extra copy; read it from `Format` rather than assuming one. A bind group set before the pipeline stays bound when the pipeline's layout declares the same entries for that set, even if the layout is another object (Vulkan's set compatibility).
+
+Known browser limitation: on Chrome's software adapter (SwiftShader, headless), once a page has configured a canvas and called `getCurrentTexture()` on it, every `GPUBuffer.mapAsync` rejects with "A valid external Instance reference no longer exists". It reproduces with the raw WebGPU API and no library code, so reads (`ReadBufferAsync`, `ReadTextureAsync`) in a page that also presents to a canvas fail there; hardware adapters are not affected. Read results back before the page starts presenting, or test on a hardware adapter. `tools/ci/test-web-package.sh` checks the whole path with
 `tests/RecursiveAI.OneGpu.WebConsumer`, an app that restores the packed libraries from a scratch feed.
 
 Several devices can share a page: each `CreateDeviceAsync` makes a context of its own in `onegpu.js` (its WebGPU device, handle table, push-constant ring and pass state), and every call from a device names its context. Buffers and bind groups belong to the device that made them, as in WebGPU.

@@ -163,22 +163,29 @@ internal sealed class WebPipelineLayout : GpuPipelineLayout, IWebGpuObject
     }
 }
 
+/// <summary>The range a dynamic buffer binding covers before its dynamic offset is added.</summary>
+internal readonly record struct DynamicRange(uint Binding, GpuBuffer Buffer, ulong Offset, ulong Size);
+
 internal sealed class WebBindGroup : GpuBindGroup, IWebGpuObject
 {
     private readonly WebGpuDevice _device;
     private bool _disposed;
 
-    public WebBindGroup(WebGpuDevice device, int id, uint set, int dynamicCount)
+    public WebBindGroup(WebGpuDevice device, int id, uint set, DynamicRange[] dynamics)
     {
         _device = device;
+        Dynamics = dynamics;
         Id = id;
         Set = set;
-        DynamicCount = dynamicCount;
+        DynamicCount = dynamics.Length;
     }
 
     public uint Set { get; }
 
     public int DynamicCount { get; }
+
+    /// <summary>The dynamic buffer bindings in binding-number order, which is the order dynamic offsets are given in.</summary>
+    public DynamicRange[] Dynamics { get; }
 
     public int Id { get; }
 
@@ -262,11 +269,3 @@ internal sealed class WebComputePipeline : GpuComputePipeline, IWebGpuObject
     }
 }
 
-internal sealed class WebTimestampSet : GpuTimestampSet
-{
-    public WebTimestampSet(uint count) => Count = count;
-
-    public override void Dispose()
-    {
-    }
-}

@@ -3,7 +3,8 @@
 // Objects live in a table indexed by the handle numbers the managed side allocates.
 // References: W3C WebGPU (https://www.w3.org/TR/webgpu/) and WGSL (https://www.w3.org/TR/WGSL/).
 
-// Tells the managed side that a page already loaded this script and registered it, so the library does not import a second copy.
+// Tells the managed side that a page already loaded this script, so the library does not import a second copy. A script cannot observe
+// the page registering it as a module (the runtime offers no hook), so import is the only signal there is; a page registers right after.
 globalThis.__onegpuLoaded = true;
 
 // Each GpuDevice created in a page is a context of its own: its WebGPU device, its handle table and its pass state. The names below always hold the
@@ -102,7 +103,7 @@ export async function init(requestJson) {
     // Compute: limits as the device got them, subgroup sizes from the adapter, and the WGSL language features the page's compiler has.
     subgroupMin: info.subgroupMinSize || 0, subgroupMax: info.subgroupMaxSize || 0,
     dot4: !!(navigator.gpu.wgslLanguageFeatures && navigator.gpu.wgslLanguageFeatures.has('packed_4x8_integer_dot_product')),
-    limits: Object.fromEntries(limitNames.concat(['minStorageBufferOffsetAlignment']).filter(k => device.limits[k] !== undefined).map(k => [k, device.limits[k]])),
+    limits: Object.fromEntries(limitNames.concat(['minStorageBufferOffsetAlignment', 'minUniformBufferOffsetAlignment']).filter(k => device.limits[k] !== undefined).map(k => [k, device.limits[k]])),
   };
   return JSON.stringify(adapterInfo);
 }
@@ -142,18 +143,25 @@ export function takeMessages(ctx) {
   return out.join('\n');
 }
 
+// The format the browser prefers for a canvas on this device (WebGPU spec, GPU.getPreferredCanvasFormat: rgba8unorm or bgra8unorm). A canvas
+// configured with it needs no extra copy when it is shown.
+function canvasFormat() { return navigator.gpu.getPreferredCanvasFormat(); }
+
+// Returns 'WxH:format', or 'missing' when the page has no canvas with that id or the canvas already has another kind of context.
 export function configureCanvas(ctx, canvasId, width, height) {
   enter(ctx);
   const canvas = document.getElementById(canvasId);
-  if (!canvas) throw new Error('No canvas element with id "' + canvasId + '".');
+  if (!canvas) return 'missing';
   if (width > 0) canvas.width = width;
   if (height > 0) canvas.height = height;
   if (!canvas.__ctx) {
     const gl = canvas.getContext('webgpu');
-    gl.configure({ device, format: 'bgra8unorm', viewFormats: ['bgra8unorm-srgb'], usage: 16 | 1, alphaMode: 'opaque' });
+    if (!gl) return 'missing';
+    canvas.__fmt = canvasFormat();
+    gl.configure({ device, format: canvas.__fmt, viewFormats: [canvas.__fmt + '-srgb'], usage: 16 | 1, alphaMode: 'opaque' });
     canvas.__ctx = gl;
   }
-  return canvas.width + 'x' + canvas.height;
+  return canvas.width + 'x' + canvas.height + ':' + canvas.__fmt;
 }
 
 export function setCanvasSize(canvasId, width, height) {
@@ -271,7 +279,7 @@ function pushBlock(V, data) {
   // The push block lives in the highest bind group the shaders use. When the application has put its own bind group there, the push
   // binding is part of that group (see realizeBindGroup), so the group is bound again with the new slot behind its own dynamic offsets.
   const shared = pending.get(V.pushGroup);
-  if (shared && O[shared.gid].L === V.L) {
+  if (shared && sameSetLayout(O[shared.gid].L, V.L, V.pushGroup)) {
     const bg = realizeBindGroup(O[shared.gid], V);
     if (bg) (rp || cp).setBindGroup(V.pushGroup, bg, [...shared.dyn, off]);
     return;
@@ -409,6 +417,17 @@ function generateMips(enc, id) {
 // ---- the interpreter ----
 let enc = null, rp = null, cp = null, curPipeline = null, curV = null;
 let pipeLayout = new WeakMap();
+// True when two pipeline layouts declare the same bindings (number, kind, stages, dynamic) in one set, so a bind group made for one fits the other.
+function setSignature(L, set) {
+  if (!L.sig) L.sig = new Map();
+  let s = L.sig.get(set);
+  if (s === undefined) {
+    s = L.bindings.filter(b => b.set === set).sort((a, b) => a.binding - b.binding).map(b => b.binding + ':' + b.kind + ':' + b.stages + ':' + b.dynamic).join(',');
+    L.sig.set(set, s);
+  }
+  return s;
+}
+function sameSetLayout(a, b, set) { return a === b || setSignature(a, set) === setSignature(b, set); }
 let pending = new Map();   // set index -> the bind group last set in this pass
 function applyBind(set, gid, dyn) {
   const bg = realizeBindGroup(O[gid], curV);
@@ -548,8 +567,9 @@ function run(op) {
       curV = pipeLayout.get(O[id]) || null;
       (rp || cp).setPipeline(O[id]);
       // Bind groups may be set before the pipeline; each is made against the layout of the pipeline it ends up used with.
-      // A group made for another layout is not carried over: the application binds again after changing to an incompatible pipeline.
-      for (const [set, b] of pending) if (curV && O[b.gid].L === curV.L) applyBind(set, b.gid, b.dyn);
+      // A group is carried over when the new pipeline's layout declares the same entries for that set (as Vulkan's set compatibility
+      // does); a group whose set differs is not, and the application binds again after changing to such a pipeline.
+      for (const [set, b] of pending) if (curV && sameSetLayout(O[b.gid].L, curV.L, set)) applyBind(set, b.gid, b.dyn);
       break;
     }
     case 46: { const data = bytes(); pushBlock(curV, data); break; }
@@ -614,7 +634,7 @@ function run(op) {
       const canvas = document.getElementById(canvasId);
       O[id] = canvas.__ctx.getCurrentTexture();
       dropViews(id);
-      M[id] = { w: canvas.width, h: canvas.height, layers: 1, depth: 1, fmt: 'bgra8unorm', viewFormat: srgb ? 'bgra8unorm-srgb' : 'bgra8unorm', bpt: 4, dim: 0, mips: 1, samples: 1 };
+      M[id] = { w: canvas.width, h: canvas.height, layers: 1, depth: 1, fmt: canvas.__fmt, viewFormat: srgb ? canvas.__fmt + '-srgb' : canvas.__fmt, bpt: 4, dim: 0, mips: 1, samples: 1 };
       break;
     }
     default: throw new Error('unknown op ' + op);

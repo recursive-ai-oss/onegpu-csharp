@@ -24,8 +24,9 @@ internal sealed class WebGpuDevice : GpuDevice
     private readonly OpStream _deferred = new();
     private int _openEncoders;
 
-    public WebGpuDevice(GpuAdapterInfo adapter, GpuCapabilities caps, int context)
+    public WebGpuDevice(GpuAdapterInfo adapter, GpuCapabilities caps, int context, uint uniformOffsetAlignment = 256)
     {
+        UniformOffsetAlignment = uniformOffsetAlignment;
         _adapter = adapter;
         _caps = caps;
         Context = context;
@@ -63,6 +64,9 @@ internal sealed class WebGpuDevice : GpuDevice
 
     /// <inheritdoc />
     public override GpuBackend Backend => GpuBackend.WebGpu;
+
+    /// <summary>minUniformBufferOffsetAlignment of the browser's device (WebGPU spec, supported limits; the default is 256).</summary>
+    internal uint UniformOffsetAlignment { get; }
 
     internal int NextId() => _nextId++;
 
@@ -125,6 +129,13 @@ internal sealed class WebGpuDevice : GpuDevice
         if (desc.Size == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
+        }
+
+        // WebGPU spec, supported limits: createBuffer fails above maxBufferSize, and the browser says so only through an asynchronous error.
+        var limit = _caps.Compute.MaxBufferBytes;
+        if (limit != 0 && desc.Size > limit)
+        {
+            throw new GpuUnsupportedException($"a buffer of {desc.Size} bytes is larger than {Adapter.Name} allows", nameof(GpuComputeCapabilities.MaxBufferBytes), $"at most {limit} bytes", $"{desc.Size} bytes requested");
         }
 
         var id = NextId();
@@ -192,9 +203,9 @@ internal sealed class WebGpuDevice : GpuDevice
             throw new ArgumentException($"push constants are a multiple of 4 bytes, at most {MaxPushConstantBytes}", nameof(pushConstants));
         }
 
-        var id = NextId();
-        var sets = 0;
-        _stream.U(Op.CreateLayout).U(id).U((uint)bindings.Length).Str(null).U(pushConstants.Size).U((uint)pushConstants.Stages);
+        // Entries for one (set, binding) merge when they are identical apart from their stages; any other difference is a conflict, which
+        // is refused here so the script never sees two entries for one slot.
+        var merged = new List<ResourceBinding>(bindings.Length);
         foreach (var b in bindings)
         {
             if (b.Count != 1)
@@ -202,15 +213,41 @@ internal sealed class WebGpuDevice : GpuDevice
                 throw new GpuUnsupportedException("WebGPU has no binding arrays: declare each resource separately or use a texture array.");
             }
 
+            var at = merged.FindIndex(x => x.Set == b.Set && x.Binding == b.Binding);
+            if (at < 0)
+            {
+                merged.Add(b);
+            }
+            else if (merged[at].Kind != b.Kind || merged[at].Count != b.Count || merged[at].Dynamic != b.Dynamic)
+            {
+                throw new ArgumentException($"binding {b.Set}:{b.Binding} is declared with two different kinds, counts or dynamic settings", nameof(bindings));
+            }
+            else
+            {
+                merged[at] = merged[at] with { Stages = merged[at].Stages | b.Stages };
+            }
+        }
+
+        var id = NextId();
+        var sets = 0;
+        _stream.U(Op.CreateLayout).U(id).U((uint)merged.Count).Str(null).U(pushConstants.Size).U((uint)pushConstants.Stages);
+        foreach (var b in merged)
+        {
             sets = Math.Max(sets, (int)b.Set + 1);
             _stream.U(b.Set).U(b.Binding).U((uint)b.Kind).U((uint)b.Stages).U(b.Dynamic ? 1u : 0u).U(0u);
         }
 
-        return new WebPipelineLayout(this, id, sets, bindings.ToArray(), pushConstants.Size);
+        return new WebPipelineLayout(this, id, sets, merged.ToArray(), pushConstants.Size);
     }
 
     /// <inheritdoc />
-    public override GpuTimestampSet CreateTimestampSet(uint count) => new WebTimestampSet(count);
+    public override GpuTimestampSet CreateTimestampSet(uint count)
+    {
+        ThrowIfLost();
+
+        // The backend does not use the browser's optional timestamp-query feature, so Capabilities.Timestamps is false and no set can be made.
+        throw new GpuUnsupportedException($"{Adapter.Name} cannot sample GPU timestamps through WebGPU", nameof(GpuCapabilities.Timestamps), "timestamps", "not available");
+    }
 
     /// <inheritdoc />
     public override bool TryReadTimestamps(GpuTimestampSet timestamps, uint first, Span<ulong> nanoseconds) => false;
@@ -220,7 +257,7 @@ internal sealed class WebGpuDevice : GpuDevice
     {
         ThrowIfLost();
         var wl = (WebPipelineLayout)layout;
-        var dynamicCount = Validate.BindGroup(wl, setIndex, entries);
+        _ = Validate.BindGroup(this, wl, setIndex, entries, out var dynamics);
         var id = NextId();
         _stream.U(Op.CreateBindGroup).U(id).U(((WebPipelineLayout)layout).Id).U(setIndex).U((uint)entries.Length).Str(null);
         foreach (var e in entries)
@@ -256,7 +293,7 @@ internal sealed class WebGpuDevice : GpuDevice
             }
         }
 
-        return new WebBindGroup(this, id, setIndex, dynamicCount);
+        return new WebBindGroup(this, id, setIndex, dynamics);
     }
 
     /// <inheritdoc />

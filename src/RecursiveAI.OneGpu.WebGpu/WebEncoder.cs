@@ -102,11 +102,21 @@ internal sealed class WebEncoder : GpuCommandEncoder
             throw new ArgumentException($"the bind group has {group.DynamicCount} dynamic bindings but {dynamicOffsets.Length} offsets were given", nameof(dynamicOffsets));
         }
 
-        foreach (var o in dynamicOffsets)
+        for (var i = 0; i < dynamicOffsets.Length; i++)
         {
+            var o = dynamicOffsets[i];
             if (o % GpuDevice.DynamicOffsetAlignment != 0)
             {
                 throw new ArgumentException($"dynamic offsets are multiples of {GpuDevice.DynamicOffsetAlignment}", nameof(dynamicOffsets));
+            }
+
+            // WebGPU spec, GPUBindingCommandsMixin.setBindGroup: the offset range must stay inside the buffer; the browser would only
+            // report it as a validation error when the pass ends.
+            var r = group.Dynamics[i];
+            var start = r.Offset + o;
+            if (start < r.Offset || start > r.Buffer.Size || r.Size > r.Buffer.Size - start)
+            {
+                throw new ArgumentException($"dynamic offset {o} moves binding {r.Binding} past the end of its buffer ({r.Buffer.Size} bytes)", nameof(dynamicOffsets));
             }
         }
     }

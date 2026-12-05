@@ -5,6 +5,7 @@ internal sealed class WebSwapchain : GpuSwapchain
     private readonly WebGpuDevice _device;
     private readonly string _canvas;
     private readonly bool _srgb;
+    private readonly bool _bgra;
     private readonly int _id;
     private uint _width;
     private uint _height;
@@ -16,7 +17,18 @@ internal sealed class WebSwapchain : GpuSwapchain
         _canvas = canvasId;
         _srgb = desc.Srgb;
         _id = device.NextId();
-        var size = Js.ConfigureCanvas(device.Context, canvasId, (int)Math.Max(desc.Width, 1), (int)Math.Max(desc.Height, 1)).Split('x');
+
+        // The script answers "<width>x<height>:<format>" where the format is the one the browser prefers for a canvas on this device
+        // (WebGPU spec, GPU.getPreferredCanvasFormat), or "missing" when the page has no usable canvas of that id.
+        var answer = Js.ConfigureCanvas(device.Context, canvasId, (int)Math.Max(desc.Width, 1), (int)Math.Max(desc.Height, 1));
+        if (answer == "missing")
+        {
+            throw new GpuUnsupportedException($"the page has no canvas element with the id '{canvasId}' that can show WebGPU output", "SurfaceSource", "a canvas of the page", canvasId);
+        }
+
+        var colon = answer.IndexOf(':', StringComparison.Ordinal);
+        var size = answer[..colon].Split('x');
+        _bgra = answer[(colon + 1)..] == "bgra8unorm";
         _width = uint.Parse(size[0], System.Globalization.CultureInfo.InvariantCulture);
         _height = uint.Parse(size[1], System.Globalization.CultureInfo.InvariantCulture);
     }
@@ -25,7 +37,9 @@ internal sealed class WebSwapchain : GpuSwapchain
 
     public override uint Height => _height;
 
-    public override GpuFormat Format => _srgb ? GpuFormat.Bgra8UnormSrgb : GpuFormat.Bgra8Unorm;
+    public override GpuFormat Format => _bgra
+        ? (_srgb ? GpuFormat.Bgra8UnormSrgb : GpuFormat.Bgra8Unorm)
+        : (_srgb ? GpuFormat.Rgba8UnormSrgb : GpuFormat.Rgba8Unorm);
 
     public override int ImageCount => 2;
 
