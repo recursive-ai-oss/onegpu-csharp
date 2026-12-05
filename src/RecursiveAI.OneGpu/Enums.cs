@@ -31,11 +31,17 @@ public enum GpuFormat
     R32Uint,
     /// <summary>32-bit float depth.</summary>
     Depth32Float,
-    /// <summary>32-bit float depth with 8-bit stencil.</summary>
+    /// <summary>
+    /// 32-bit float depth with 8-bit stencil. <see cref="GpuDevice.WriteTexture(GpuTexture, uint, uint, ReadOnlySpan{byte})"/> and <see cref="GpuDevice.ReadTexture"/> move 8 bytes
+    /// per texel: the depth as a little-endian float in bytes 0-3, the stencil in byte 4, and bytes 5-7 zero on read and ignored on write. The platforms copy the two
+    /// aspects separately, so the library does too and interleaves them. Buffer copies of this format (<c>CopyBufferToTexture</c>, <c>CopyTextureToBuffer</c>) throw
+    /// <see cref="GpuUnsupportedException"/>. In a browser <c>WriteTexture</c> throws it too, because WebGPU has no copy into the depth aspect of this format
+    /// (WebGPU 13.5); reading works.
+    /// </summary>
     Depth32FloatStencil8,
     /// <summary>16-bit float, two channels.</summary>
     Rg16Float,
-    /// <summary>Packed 11/11/10-bit unsigned float RGB: a compact HDR color format. Not usable as a storage texture.</summary>
+    /// <summary>Packed 11/11/10-bit unsigned float RGB: a compact HDR color format. Not usable as a storage texture: <see cref="GpuDevice.CreateTexture"/> refuses <see cref="TextureUsage.Storage"/> with it on every backend (WebGPU has no such storage format).</summary>
     Rg11B10Float,
     /// <summary>Packed 10/10/10-bit RGB with 2-bit alpha, normalized.</summary>
     Rgb10A2Unorm,
@@ -75,7 +81,7 @@ public enum TextureViewKind
 [Flags]
 public enum TextureUsage
 {
-    /// <summary>No usage.</summary>
+    /// <summary>No usage. Not a valid usage for a texture: <see cref="GpuDevice.CreateTexture"/> refuses it.</summary>
     None = 0,
     /// <summary>Read by shaders through a sampler (<c>Texture2D.Sample</c>).</summary>
     Sampled = 1,

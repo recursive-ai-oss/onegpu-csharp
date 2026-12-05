@@ -28,14 +28,15 @@ public sealed class ValidationRoutingTests
         using var fine = b.CreateBuffer<uint>(64);
         a.WaitIdle();
 
-        // Device teardown destroys what the caller left behind, in order, so the layer has nothing to report.
+        // Device teardown destroys what the caller left behind, in order, so the layer has nothing to report; the device itself lists the leak.
         a.Dispose();
-        Assert.Empty(a.TakeValidationMessages());
+        Assert.Contains("buffer", Assert.Single(a.TakeValidationMessages()), StringComparison.Ordinal);
         Assert.Empty(b.TakeValidationMessages());
         held.Dispose();
         held.Dispose();
         Assert.Empty(a.TakeValidationMessages());
         Assert.Empty(b.TakeValidationMessages());
+        fine.Dispose();
         b.Dispose();
         Assert.Empty(b.TakeValidationMessages());
     }
@@ -54,7 +55,7 @@ public sealed class ValidationRoutingTests
             using var small = d.CreateBuffer<uint>(256);
             d.WaitIdle();
             d.Dispose();
-            Assert.Empty(d.TakeValidationMessages());
+            Assert.Equal(2, d.TakeValidationMessages().Length);
             big.Dispose();
         }
     }
@@ -70,7 +71,7 @@ public sealed class ValidationRoutingTests
         a.Dispose();
         bufferA.Dispose();
         bufferB.Dispose();
-        Assert.Empty(a.TakeValidationMessages());
-        Assert.Empty(b.TakeValidationMessages());
+        Assert.Single(a.TakeValidationMessages());
+        Assert.Single(b.TakeValidationMessages());
     }
 }

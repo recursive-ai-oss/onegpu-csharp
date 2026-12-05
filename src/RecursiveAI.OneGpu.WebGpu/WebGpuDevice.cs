@@ -19,10 +19,11 @@ internal sealed class WebGpuDevice : GpuDevice
     private bool _disposed;
 
     // Commands name objects by handle and only run when their encoder is submitted, and the browser forbids using a destroyed object. A
-    // resource released while an encoder is open (Vulkan defers the same way) is destroyed after the next submitted encoder's commands.
-    // An encoder that is never submitted only delays destruction until the next submit, so nothing leaks for good.
-    private readonly OpStream _deferred = new();
-    private int _openEncoders;
+    // resource released while encoders are open (Vulkan defers the same way) is destroyed after the commands of every encoder that was open
+    // at that moment, whatever order they are submitted in. An encoder that is never submitted holds the destruction back until the device
+    // is disposed.
+    private readonly List<WebEncoder> _openEncoders = new(8);
+    private readonly List<(int Id, uint Kind, List<WebEncoder> Waiting)> _deferred = new(8);
 
     public WebGpuDevice(GpuAdapterInfo adapter, GpuCapabilities caps, int context, uint uniformOffsetAlignment = 256)
     {
@@ -110,16 +111,44 @@ internal sealed class WebGpuDevice : GpuDevice
             return;
         }
 
-        (_openEncoders > 0 ? _deferred : _stream).U(Op.Destroy).U(id).U(kind);
+        if (_openEncoders.Count == 0)
+        {
+            _stream.U(Op.Destroy).U(id).U(kind);
+            return;
+        }
+
+        _deferred.Add((id, kind, [.. _openEncoders]));
     }
 
-    private void ReleaseDeferred()
+    /// <summary>Called after <paramref name="encoder"/>'s commands went into the stream: destroys that were waiting only for it follow them.</summary>
+    private void EncoderSubmitted(WebEncoder encoder)
     {
-        if (_deferred.Length > 0)
+        _openEncoders.Remove(encoder);
+        for (var i = 0; i < _deferred.Count;)
         {
-            _stream.Append(_deferred);
-            _deferred.Clear();
+            var d = _deferred[i];
+            d.Waiting.Remove(encoder);
+            if (d.Waiting.Count == 0)
+            {
+                _stream.U(Op.Destroy).U(d.Id).U(d.Kind);
+                _deferred.RemoveAt(i);
+            }
+            else
+            {
+                i++;
+            }
         }
+    }
+
+    private void ReleaseAllDeferred()
+    {
+        foreach (var d in _deferred)
+        {
+            _stream.U(Op.Destroy).U(d.Id).U(d.Kind);
+        }
+
+        _deferred.Clear();
+        _openEncoders.Clear();
     }
 
     /// <inheritdoc />
@@ -343,7 +372,7 @@ internal sealed class WebGpuDevice : GpuDevice
         }
 
         _stream.U(desc.SampleCount).U(desc.DepthClamp ? 1u : 0u).Str(desc.Label);
-        return new WebGraphicsPipeline(this, id, (WebPipelineLayout)desc.Layout);
+        return new WebGraphicsPipeline(this, id, (WebPipelineLayout)desc.Layout, desc.Label);
     }
 
     /// <inheritdoc />
@@ -353,7 +382,7 @@ internal sealed class WebGpuDevice : GpuDevice
         CheckSubgroupRequirements(desc);
         var id = NextId();
         _stream.U(Op.CreateComputePipeline).U(id).U(((WebPipelineLayout)desc.Layout).Id).U(((WebShader)desc.Compute).Id).Str(desc.Label);
-        return new WebComputePipeline(this, id, (WebPipelineLayout)desc.Layout);
+        return new WebComputePipeline(this, id, (WebPipelineLayout)desc.Layout, desc.Label);
     }
 
     /// <inheritdoc />
@@ -372,8 +401,9 @@ internal sealed class WebGpuDevice : GpuDevice
     public override GpuCommandEncoder BeginCommands()
     {
         ThrowIfLost();
-        _openEncoders++;
-        return new WebEncoder(this);
+        var encoder = new WebEncoder(this);
+        _openEncoders.Add(encoder);
+        return encoder;
     }
 
     /// <inheritdoc />
@@ -383,12 +413,7 @@ internal sealed class WebGpuDevice : GpuDevice
         ArgumentNullException.ThrowIfNull(commands);
         var e = (WebEncoder)commands;
         e.Finish(_stream);
-        if (_openEncoders > 0)
-        {
-            _openEncoders--;
-        }
-
-        ReleaseDeferred();
+        EncoderSubmitted(e);
         Flush();
     }
 
@@ -532,8 +557,7 @@ internal sealed class WebGpuDevice : GpuDevice
         {
             try
             {
-                _openEncoders = 0;
-                ReleaseDeferred();
+                ReleaseAllDeferred();
                 Flush();
             }
             catch (GpuDeviceLostException)

@@ -364,8 +364,9 @@ internal sealed unsafe class VulkanGraphicsPipeline : GpuGraphicsPipeline, IReti
     public readonly VkPipeline Handle;
     public readonly VulkanPipelineLayout Layout;
 
-    public VulkanGraphicsPipeline(VulkanDevice dev, VkPipeline handle, VulkanPipelineLayout layout)
+    public VulkanGraphicsPipeline(VulkanDevice dev, VkPipeline handle, VulkanPipelineLayout layout, string? label)
     {
+        Label = label;
         _dev = dev;
         Handle = handle;
         Layout = layout;
@@ -391,8 +392,9 @@ internal sealed unsafe class VulkanComputePipeline : GpuComputePipeline, IRetira
     public readonly VkPipeline Handle;
     public readonly VulkanPipelineLayout Layout;
 
-    public VulkanComputePipeline(VulkanDevice dev, VkPipeline handle, VulkanPipelineLayout layout)
+    public VulkanComputePipeline(VulkanDevice dev, VkPipeline handle, VulkanPipelineLayout layout, string? label)
     {
+        Label = label;
         _dev = dev;
         Handle = handle;
         Layout = layout;

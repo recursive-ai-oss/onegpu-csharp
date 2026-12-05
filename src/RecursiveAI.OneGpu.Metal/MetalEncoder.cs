@@ -379,8 +379,11 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
         var imageBytes = (nuint)((ulong)w * h * bpt);
         if (t.Format == GpuFormat.Depth32FloatStencil8)
         {
+            // Planar: depth (4 bytes per texel) at the offset, stencil (1 byte per texel) after it; ReadTexture interleaves them.
             Msg.Void(blit, Sel.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_options_,
-                t.Handle, (nuint)layer, (nuint)mip, new MTLOrigin(0, 0, 0), size, buffer, (nuint)offset, rowBytes, imageBytes, MT.BlitDepthFromDepthStencil);
+                t.Handle, (nuint)layer, (nuint)mip, new MTLOrigin(0, 0, 0), size, buffer, (nuint)offset, rowBytes / 2, imageBytes / 2, MT.BlitDepthFromDepthStencil);
+            Msg.Void(blit, Sel.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_options_,
+                t.Handle, (nuint)layer, (nuint)mip, new MTLOrigin(0, 0, 0), size, buffer, (nuint)(offset + DepthStencilLayout.DepthBytes((ulong)w * h * d)), rowBytes / 8, imageBytes / 8, MT.BlitStencilFromDepthStencil);
         }
         else
         {
@@ -394,18 +397,7 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     {
         var t = MetalChecks.Use<MetalTexture>(_dev, source, nameof(source));
         var b = (MetalBuffer)GpuChecks.Use(_dev, destination, nameof(destination));
-        if ((t.Usage & TextureUsage.CopySource) == 0 || (b.Usage & BufferUsage.CopyDestination) == 0)
-        {
-            throw new ArgumentException("the texture needs CopySource and the buffer CopyDestination");
-        }
-
-        if (mipLevel >= t.MipLevels || layer >= t.ArrayLayers)
-        {
-            throw new ArgumentOutOfRangeException(nameof(mipLevel), "mip level or layer out of range");
-        }
-
-        var (w, h, d) = LevelSize(t, mipLevel);
-        GpuChecks.Range(b.Size, destinationOffset, (ulong)w * h * d * GpuDevice.BytesPerTexel(t.Format), nameof(destinationOffset), "copy extends past the end of the buffer");
+        GpuChecks.BufferTextureCopy(b, destinationOffset, t, mipLevel, layer, intoTexture: false);
 
         EncodeTextureToBuffer(Blit(), t, mipLevel, layer, b.Handle, destinationOffset);
     }
@@ -415,19 +407,10 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     {
         var b = (MetalBuffer)GpuChecks.Use(_dev, source, nameof(source));
         var t = MetalChecks.Use<MetalTexture>(_dev, destination, nameof(destination));
-        if ((b.Usage & BufferUsage.CopySource) == 0 || (t.Usage & TextureUsage.CopyDestination) == 0)
-        {
-            throw new ArgumentException("the buffer needs CopySource and the texture CopyDestination");
-        }
-
-        if (mipLevel >= t.MipLevels || layer >= t.ArrayLayers)
-        {
-            throw new ArgumentOutOfRangeException(nameof(mipLevel), "mip level or layer out of range");
-        }
+        GpuChecks.BufferTextureCopy(b, sourceOffset, t, mipLevel, layer, intoTexture: true);
 
         var (w, h, d) = LevelSize(t, mipLevel);
         var bpt = GpuDevice.BytesPerTexel(t.Format);
-        GpuChecks.Range(b.Size, sourceOffset, (ulong)w * h * d * bpt, nameof(sourceOffset), "copy extends past the end of the buffer");
 
         Msg.Void(Blit(), Sel.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_,
             b.Handle, (nuint)sourceOffset, (nuint)(w * bpt), (nuint)((ulong)w * h * bpt), new MTLSize(w, h, d), t.Handle, (nuint)layer, (nuint)mipLevel, new MTLOrigin(0, 0, 0));

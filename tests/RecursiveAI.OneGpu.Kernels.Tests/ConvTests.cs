@@ -316,6 +316,26 @@ public sealed class ConvTests
     }
 
     [Fact]
+    public void ScratchOfExactlyTheReportedSizeIsAccepted()
+    {
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        using var k = new ConvKernels(d);
+        // The reported size is the whole of what a shape needs, for halves as well as floats, whichever variant the device picks.
+        foreach (var p in new[] { P(1, 8, 12, 12, 16, 3, 3, pad: 1), P(2, 16, 9, 9, 24, 3, 3, pad: 1), P(1, 5, 7, 7, 6, 3, 3) })
+        {
+            var sc = k.Scratch(p, true);
+            using var x = d.CreateBuffer<Half>(GpuKernelBuffers.PaddedHalfLength(p.Batch * p.InChannels * p.Height * p.Width));
+            using var w = d.CreateBuffer<Half>(GpuKernelBuffers.PaddedHalfLength(p.OutChannels * p.InChannels * 9));
+            using var y = d.CreateBuffer<Half>(GpuKernelBuffers.PaddedHalfLength(p.Batch * p.OutChannels * p.OutHeight * p.OutWidth));
+            using var cols = sc.ColumnElements > 0 ? d.CreateBuffer<Half>((int)sc.ColumnElements) : null;
+            using var acc = sc.AccumulatorElements > 0 ? d.CreateBuffer<float>((int)sc.AccumulatorElements) : null;
+            Rig.Run(d, e => k.Encode(e, p, x, w, null, null, y, cols, acc));
+            k.ReleaseBindings();
+        }
+    }
+
+    [Fact]
     public void BindGroupsAreReusedOnceWarm()
     {
         using var gpu = new GpuFixture();

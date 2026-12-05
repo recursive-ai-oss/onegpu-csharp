@@ -127,6 +127,47 @@ public sealed class DeviceLossTests
     }
 
     [Fact]
+    public async Task AReadbackWhoseSubmissionFailsLeavesNothingBehind()
+    {
+        using var gpu = new GpuFixture();
+        var d = Native(gpu);
+        string[] messages;
+        using (var buffer = d.CreateBuffer<uint>(256, BufferUsage.Storage | BufferUsage.CopySource | BufferUsage.CopyDestination))
+        {
+            d.WaitIdle();
+            d.InjectLostAt = "vkQueueSubmit2";
+            var destination = new byte[1024];
+            await Assert.ThrowsAsync<GpuDeviceLostException>(async () => await d.ReadBufferAsync(buffer.Buffer, 0, destination));
+            Assert.True(d.IsLost);
+        }
+
+        // The staging memory made for the read is destroyed with the device; a leak would show as a validation message.
+        d.Dispose();
+        messages = d.TakeValidationMessages();
+        Assert.True(messages.Length == 0, "validation layer reported:\n" + string.Join("\n", messages));
+    }
+
+    [Fact]
+    public void ABlockingReadWhoseSubmissionFailsLeavesNothingBehind()
+    {
+        using var gpu = new GpuFixture();
+        var d = Native(gpu);
+        using (var buffer = d.CreateBuffer<uint>(256, BufferUsage.Storage | BufferUsage.CopySource | BufferUsage.CopyDestination))
+        {
+            d.WaitIdle();
+            d.InjectLostAt = "vkQueueSubmit2";
+            var destination = new uint[256];
+            Assert.Throws<GpuDeviceLostException>(() => buffer.Read(destination));
+            Assert.True(d.IsLost);
+        }
+
+        // The staging memory of the read is destroyed with the device; a leak would show as a validation message.
+        d.Dispose();
+        var messages = d.TakeValidationMessages();
+        Assert.True(messages.Length == 0, "validation layer reported:\n" + string.Join("\n", messages));
+    }
+
+    [Fact]
     public void ASubscriberAddedAfterTheLossIsCalledAtOnce()
     {
         using var gpu = new GpuFixture();

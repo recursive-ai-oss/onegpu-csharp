@@ -148,9 +148,23 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
     VkSurfaceCapabilitiesKHR QueryCaps()
     {
         VkSurfaceCapabilitiesKHR caps;
-        _dev.Check(_dev.InstanceFns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_dev.Physical, _surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        var r = _dev.Inject(_dev.InstanceFns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_dev.Physical, _surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        if (IsSurfaceGone(r, _swapchain.Value != 0))
+        {
+            throw new GpuSurfaceLostException();
+        }
+
+        _dev.Check(r, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
         return caps;
     }
+
+    /// <summary>
+    /// True when a failed surface query means the window is gone. The spec names VK_ERROR_SURFACE_LOST_KHR for that, and Mesa's drivers
+    /// return it; the NVIDIA driver answers a destroyed X window with VK_ERROR_INITIALIZATION_FAILED instead. A surface that already had a
+    /// swapchain worked before, so for it that result can only mean the window was destroyed. A first query at creation keeps its error.
+    /// </summary>
+    internal static bool IsSurfaceGone(VkResult result, bool hadSwapchain) =>
+        result == VkResult.ErrorSurfaceLost || (hadSwapchain && result == VkResult.ErrorInitializationFailed);
 
     (uint W, uint H) ChooseExtent(in VkSurfaceCapabilitiesKHR caps)
     {

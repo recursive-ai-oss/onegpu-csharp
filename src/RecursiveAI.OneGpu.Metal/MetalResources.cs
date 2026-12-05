@@ -39,7 +39,7 @@ internal sealed class MetalBuffer : GpuBuffer
         Usage = desc.Usage;
         Label = desc.Label;
         _owner = owner;
-        _owner?.BufferCreated(desc.Size);
+        _owner?.BufferCreated(this, desc.Size);
     }
 
     internal override GpuDevice? OwnerDevice => _owner;
@@ -53,7 +53,7 @@ internal sealed class MetalBuffer : GpuBuffer
         }
 
         Objc.Release(ref Handle);
-        _owner?.BufferReleased(Size);
+        _owner?.BufferReleased(this, Size);
     }
 }
 
@@ -326,6 +326,8 @@ internal sealed class MetalBindGroup : GpuBindGroup
 
 internal sealed class MetalGraphicsPipeline : GpuGraphicsPipeline
 {
+    public MetalGraphicsPipeline(string? label) => Label = label;
+
     /// <summary>The device that made this object.</summary>
     internal MetalDevice? Owner { get; init; }
 

@@ -15,6 +15,11 @@ internal sealed unsafe partial class VulkanDevice
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
         }
 
+        if (desc.Usage == BufferUsage.None)
+        {
+            throw new ArgumentException("a buffer needs at least one BufferUsage; BufferUsage.None is no usage", nameof(desc));
+        }
+
         var largest = _caps.Compute.MaxBufferBytes;
         if (largest != 0 && desc.Size > largest)
         {
@@ -56,6 +61,7 @@ internal sealed unsafe partial class VulkanDevice
             throw new ArgumentOutOfRangeException(nameof(desc), "mip levels, array layers and sample count must be at least 1 (use new TextureDesc(...) rather than default)");
         }
 
+        GpuChecks.TextureFormatAndUsage(desc);
         if (desc.SampleCount > 1 && (desc.MipLevels > 1 || desc.ArrayLayers > 1 || desc.Dimension != TextureDimension.D2))
         {
             throw new ArgumentException("multisampled textures are 2D with one mip level and one layer", nameof(desc));
@@ -146,6 +152,7 @@ internal sealed unsafe partial class VulkanDevice
             sharingMode = VkSharingMode.Exclusive,
             initialLayout = VkImageLayout.Undefined,
         };
+        CheckSampleCount(desc, depth);
         CheckImageLimits(in ci, desc);
         VkImage image;
         Check(Fns.vkCreateImage(Handle, &ci, null, &image), "vkCreateImage");
@@ -176,6 +183,39 @@ internal sealed unsafe partial class VulkanDevice
         var needsView = (usage & (VkImageUsageFlagBits.Sampled | VkImageUsageFlagBits.Storage | VkImageUsageFlagBits.ColorAttachment | VkImageUsageFlagBits.DepthStencilAttachment)) != 0;
         var view = needsView ? CreateView(image, desc.Format, aspect, desc.MipLevels, desc.ArrayLayers, desc.Dimension) : default;
         return Track(new VulkanTexture(this, image, view, alloc, desc, false));
+    }
+
+    /// <summary>
+    /// Refuses a sample count the device does not list for every way the texture is used (Vulkan VUID-VkImageCreateInfo-samples-02258 and the
+    /// per-use limits <c>framebuffer*SampleCounts</c>, <c>sampledImage*SampleCounts</c>, <c>storageImageSampleCounts</c>).
+    /// </summary>
+    void CheckSampleCount(in TextureDesc desc, bool depth)
+    {
+        if (desc.SampleCount <= 1)
+        {
+            return;
+        }
+
+        var allowed = (VkSampleCountFlagBits)0xFF;
+        if ((desc.Usage & TextureUsage.RenderTarget) != 0)
+        {
+            allowed &= depth ? _depthTargetCounts : _colorTargetCounts;
+        }
+
+        if ((desc.Usage & TextureUsage.Sampled) != 0)
+        {
+            allowed &= depth ? _sampledDepthCounts : _sampledColorCounts;
+        }
+
+        if ((desc.Usage & TextureUsage.Storage) != 0)
+        {
+            allowed &= _storageCounts;
+        }
+
+        if ((allowed & VkMap.Samples(desc.SampleCount)) == 0)
+        {
+            throw new GpuUnsupportedException($"{Adapter.Name} does not support {desc.SampleCount} samples for a {desc.Format} texture with these usages", "TextureSampleCount", $"one of the counts the device lists for {desc.Format}", desc.SampleCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
     }
 
     /// <summary>
@@ -783,7 +823,7 @@ internal sealed unsafe partial class VulkanDevice
         VkPipeline pipe;
         Check(Fns.vkCreateGraphicsPipelines(Handle, default, 1, &ci, null, &pipe), "vkCreateGraphicsPipelines");
         Own(VkObjectType.Pipeline, (ulong)pipe.Value);
-        return Track(new VulkanGraphicsPipeline(this, pipe, layout));
+        return Track(new VulkanGraphicsPipeline(this, pipe, layout, desc.Label));
     }
 
     public override GpuComputePipeline CreateComputePipeline(ComputePipelineDesc desc)
@@ -826,7 +866,7 @@ internal sealed unsafe partial class VulkanDevice
         VkPipeline pipe;
         Check(Fns.vkCreateComputePipelines(Handle, default, 1, &ci, null, &pipe), "vkCreateComputePipelines");
         Own(VkObjectType.Pipeline, (ulong)pipe.Value);
-        return Track(new VulkanComputePipeline(this, pipe, layout));
+        return Track(new VulkanComputePipeline(this, pipe, layout, desc.Label));
     }
 
     // ---- timestamps ----
@@ -836,7 +876,7 @@ internal sealed unsafe partial class VulkanDevice
         ThrowIfLost();
         if (!_caps.Timestamps)
         {
-            throw new GpuUnsupportedException($"{Adapter.Name} cannot write timestamps from graphics and compute queues");
+            throw new GpuUnsupportedException($"{Adapter.Name} cannot write timestamps from graphics and compute queues", nameof(GpuCapabilities.Timestamps), "timestamp queries on the graphics and compute queue", "not supported");
         }
 
         if (count == 0 || count > 8192)

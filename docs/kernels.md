@@ -75,7 +75,7 @@ The pipelines stay, and the next call with a set of buffers builds its group aga
 
 ## In place
 
-Slice and Concat refuse an output that is an input buffer. `Expand` accepts one buffer as both input and output (the way a memory plan places two tensors in one arena) when the element ranges are disjoint:
+Slice refuses an output that is its input buffer. `Concat` accepts inputs in the output's buffer when their element ranges do not overlap the output's (an overlapping range throws). `Expand` accepts one buffer as both input and output (the way a memory plan places two tensors in one arena) when the element ranges are disjoint:
 the input's `offset .. offset + count` and the output's `offset .. offset + total` must not overlap, and for `Half` neither may share a 32-bit word with the other. Overlapping ranges throw
 `GpuKernelShapeException` (operation `Expand`, argument `output`) before anything is recorded. On Vulkan and Metal the same buffer is bound twice in the pass (read-only and read-write); the ranges being disjoint, no thread reads what another writes. A browser refuses one buffer that is both in one dispatch, so there the call expands into a scratch buffer the family keeps (grown on demand) and copies it to the output: two passes instead of one.
 

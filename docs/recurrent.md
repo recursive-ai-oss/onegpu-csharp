@@ -18,7 +18,7 @@ Outputs that are null are not written. `Half` tensors follow the usual packing r
 
 ## How a layer runs
 
-1. **Input projection** of every step and both directions: one batched `Gemm` (`Xw = X · Wᵀ`, `Batch` = directions, W through the transposed-B form). The family creates the `Gemm` for its mode, so `Fast` may use matrix hardware for `Half` and `Deterministic` uses the portable tile.
+1. **Input projection** of every step and both directions: one batched `Gemm` (`Xw = X · Wᵀ`, `Batch` = directions, W through the transposed-B form). Float32 always uses `Gemm`'s deterministic variant, so both modes give the same bits (Metal's fast float32 product runs on matrix hardware with a different summation order); for `Half` the family creates the `Gemm` for its mode, so `Fast` may use matrix hardware and `Deterministic` uses the portable tile.
 2. **State setup**: one pass that writes the first hidden state and the cell state from `InitialH`/`InitialC` or zeros.
 3. **One pass per step** (two for a GRU with `linear_before_reset = 0`, because the candidate's product needs `r ⊙ H` of every unit). A pass covers both directions and all batch rows. A workgroup owns 32 rows of R (hidden units × gates of the pass) and, for each, 8 lanes
    sum `k = lane, lane + 32, …` in increasing order; the 32 partial sums are combined by a halving tree in shared memory; then one thread per (unit, batch row) does the gate arithmetic. The hidden state is two buffers that swap every step, so no workgroup reads what another writes
@@ -41,7 +41,7 @@ Both must fit one storage binding; larger layers throw `GpuUnsupportedException`
 
 The order is fixed by the shapes: the projection is `Gemm`'s; each recurrent dot product is the 32-lane strided sums then the halving tree; the gate arithmetic is ONNX's `pre = ((xw + rec) + Wb) + Rb`, then the peephole terms
 (`i`, `f` with the previous cell state, `o` with the new one), then `clip`, then the activation, then `c = f·c + i·c̃`, `h = o·h_act(c)` (GRU: `h = (1 − z)·h̃ + z·h`). No atomics, no subgroup arithmetic, nothing depends on the subgroup size or scheduling.
-One kernel therefore serves both `GpuKernelMode` values and a run is bit-identical to the next on one device and driver (checked: every test case runs twice; the recognizer shapes also in `Deterministic` mode). Whether a compiler fuses a multiply with the following
+One kernel therefore serves both `GpuKernelMode` values for float32 (half precision's projection differs between modes where `Fast` uses matrix hardware) and a run is bit-identical to the next on one device and driver (checked: every test case runs twice; the recognizer shapes also in `Deterministic` mode). Whether a compiler fuses a multiply with the following
 add is the device's, so results differ in the last bits between devices; they are compared with the reference below, not with each other.
 
 ## Semantics

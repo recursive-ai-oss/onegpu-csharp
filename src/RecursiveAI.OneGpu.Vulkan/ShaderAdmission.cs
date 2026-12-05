@@ -21,6 +21,8 @@ internal sealed class ShaderAdmission
 
         public bool Int64 { get; init; }
 
+        public bool Int64Atomics { get; init; }
+
         public bool Float64 { get; init; }
 
         public bool StorageBuffer16 { get; init; }
@@ -109,6 +111,7 @@ internal sealed class ShaderAdmission
         AllowIf(facts.Int8, "Int8");
         AllowIf(facts.Int16, "Int16");
         AllowIf(facts.Int64, "Int64");
+        AllowIf(facts.Int64 && facts.Int64Atomics, "Int64Atomics");
         AllowIf(facts.Float64, "Float64");
         AllowIf(facts.StorageBuffer16, "StorageBuffer16BitAccess");
         AllowIf(facts.UniformAndStorageBuffer16, "UniformAndStorageBuffer16BitAccess");

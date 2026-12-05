@@ -36,7 +36,10 @@ device.Submit(encoder);
 - A key hidden by `-∞` in the mask, by its batch entry's key length or by the causal rule has weight 0.
 - A query row with no visible key gives **NaN** in every output (what `0 / 0` gives, and what a plain softmax over an all-`-∞` row gives), or zeros with
   `MaskedRows = GpuAttentionMaskedRows.Zero` (a row that attends to nothing contributes nothing). `KLen = 0` is such a row.
-- A row whose score is NaN or `+∞` gives NaN. V is not inspected.
+- A row whose score is NaN or `+∞` gives NaN. V is not inspected: a NaN in a visible key's V reaches the output. A NaN or infinity in the V of a hidden key stays out of the output on the scalar kernels (`rows`, `pairs`), but not
+  on the matrix-hardware kernels (cooperative matrices on Vulkan, simdgroup matrices on Apple GPUs): they multiply whole tiles of weights by whole tiles of V, and `0 × NaN` is NaN. There, keys beyond the key lengths or beyond the last key
+  the block of query rows can see under the causal rule are never read, but a key hidden only by the mask, or by the causal rule for some rows of the block, reaches the rows that hide it when it lies in the same key tile.
+  Keeping hidden keys out of the product would take a second product per tile (to find which rows see a non-finite value), roughly doubling the matrix work, so V must be finite where a mask hides keys.
 - In a browser, WGSL does not promise infinities and NaN behave, so use a large finite negative mask value there (`-1e30`); the tests do.
 
 ## Variants and ordering

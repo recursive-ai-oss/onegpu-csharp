@@ -15,6 +15,7 @@ internal static class Validate
             throw new ArgumentOutOfRangeException(nameof(desc), "mip levels, array layers and sample count must be at least 1 (use new TextureDesc(...) rather than default)");
         }
 
+        GpuChecks.TextureFormatAndUsage(desc);
         if (desc.SampleCount > 1 && (desc.MipLevels > 1 || desc.ArrayLayers > 1 || desc.Dimension != TextureDimension.D2))
         {
             throw new ArgumentException("multisampled textures are 2D with one mip level and one layer", nameof(desc));
@@ -69,6 +70,11 @@ internal static class Validate
         }
 
         Subresource(t, region.MipLevel, region.Layer);
+        if (t.Format == GpuFormat.Depth32FloatStencil8)
+        {
+            throw new GpuUnsupportedException("a browser cannot write the depth aspect of a Depth32FloatStencil8 texture (WebGPU 13.5, texture copy aspects)", "TextureCopy", "a write into the depth aspect", "Depth32FloatStencil8");
+        }
+
         var lw = Math.Max(t.Width >> (int)region.MipLevel, 1);
         var lh = Math.Max(t.Height >> (int)region.MipLevel, 1);
         var ld = Math.Max(t.Depth >> (int)region.MipLevel, 1);

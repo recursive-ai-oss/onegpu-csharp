@@ -388,6 +388,84 @@ public sealed class RecurrentTests
     }
 
     [Fact]
+    public async Task Float32FastAndDeterministicGiveTheSameBits()
+    {
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        using var fast = new RecurrentKernels(d, GpuKernelMode.Fast);
+        using var det = new RecurrentKernels(d, GpuKernelMode.Deterministic);
+        var differ = 0;
+        foreach (var (seq, batch, input, hidden) in new[] { (80, 1, 256, 256), (40, 8, 192, 96), (7, 3, 33, 17) })
+        {
+            var c = new Config(GpuRecurrentCell.Lstm, GpuRecurrentDirection.Bidirectional, false, seq, batch, input, hidden, true, false, false, false, 0f, false, false, true, true, true, false);
+            var data = MakeData(c, false, 91 + batch);
+            var a = await Execute<float>(d, fast, c, data);
+            var b = await Execute<float>(d, det, c, data);
+            if (!a.Y!.AsSpan().SequenceEqual(b.Y) || !a.Yh!.AsSpan().SequenceEqual(b.Yh) || !a.Yc!.AsSpan().SequenceEqual(b.Yc))
+            {
+                differ++;
+            }
+        }
+
+        Rig.Row(d, "recurrent", "f32", "bidirectional LSTM, Fast against Deterministic, 3 shapes", $"shapes with different bits {differ}");
+        Assert.Equal(0, differ);
+    }
+
+    [Fact]
+    public void RecognizerLstmTime()
+    {
+        if (Environment.GetEnvironmentVariable("ONEGPU_RNN_BENCH") != "1")
+        {
+            Assert.Skip("set ONEGPU_RNN_BENCH=1 to time the recognizer layer");
+        }
+
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        foreach (var mode in new[] { GpuKernelMode.Fast, GpuKernelMode.Deterministic })
+        {
+            using var k = new RecurrentKernels(d, mode);
+            var c = new Config(GpuRecurrentCell.Lstm, GpuRecurrentDirection.Bidirectional, false, 80, 1, 256, 256, true, false, false, false, 0f, false, false, true, true, true, false);
+            var data = MakeData(c, false, 5);
+            var owned = new List<IDisposable>();
+            var o = new RecurrentOperands<float>
+            {
+                X = Place(d, owned, data.X, 0f),
+                W = Place(d, owned, data.W, 0f),
+                R = Place(d, owned, data.R, 0f),
+                B = Place(d, owned, data.B!, 0f),
+                Y = Place(d, owned, new float[80 * 2 * 256], 0f),
+                YH = Place(d, owned, new float[2 * 256], 0f),
+            };
+            for (var i = 0; i < 5; i++)
+            {
+                Rig.Run(d, e => k.Encode(e, data.Problem, o));
+            }
+
+            d.WaitIdle();
+            var times = new double[9];
+            for (var t = 0; t < times.Length; t++)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (var i = 0; i < 20; i++)
+                {
+                    Rig.Run(d, e => k.Encode(e, data.Problem, o));
+                }
+
+                d.WaitIdle();
+                times[t] = sw.Elapsed.TotalMilliseconds / 20;
+            }
+
+            Array.Sort(times);
+            Rig.Row(d, "recurrent-bench", "f32", $"bidirectional LSTM S80 B1 I256 H256, mode {mode}", $"median wall {times[4]:F3} ms per layer (indicative)");
+            d.WaitIdle();
+            foreach (var b in owned)
+            {
+                b.Dispose();
+            }
+        }
+    }
+
+    [Fact]
     public Task RecognizerShapesF32() => CrnnCase<float>("f32", 1e-5, GpuKernelMode.Fast);
 
     [Fact]

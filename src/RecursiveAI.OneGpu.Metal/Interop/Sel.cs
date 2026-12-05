@@ -15,6 +15,7 @@ internal static class Sel
     public static readonly nint commit = Objc.sel_registerName("commit");
     public static readonly nint computeCommandEncoder = Objc.sel_registerName("computeCommandEncoder");
     public static readonly nint contents = Objc.sel_registerName("contents");
+    public static readonly nint copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options_ = Objc.sel_registerName("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:options:");
     public static readonly nint copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_ = Objc.sel_registerName("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:");
     public static readonly nint copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_ = Objc.sel_registerName("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:");
     public static readonly nint copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_ = Objc.sel_registerName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:");

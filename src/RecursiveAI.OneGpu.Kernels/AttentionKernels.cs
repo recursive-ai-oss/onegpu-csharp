@@ -38,7 +38,11 @@ public enum GpuAttentionVariant
 /// a batch; values are clamped to [0, KLen]. <see cref="AttentionProblem.Causal"/> hides later keys.</para>
 /// <para><b>Special values.</b> A key hidden by the mask (-infinity), the key lengths or the causal rule gets weight 0. A row without any visible
 /// key gives NaN, or zeros with <see cref="GpuAttentionMaskedRows.Zero"/>. A row with a NaN or +infinity score gives NaN. The values V are not
-/// inspected: a NaN in a V element of a visible key reaches the output, and one in a hidden key does not.</para>
+/// inspected: a NaN in a V element of a visible key reaches the output. A NaN in a V element of a hidden key does not, on the scalar kernels (<c>rows</c>, <c>pairs</c>).
+/// The matrix-hardware kernels (cooperative matrices on Vulkan, simdgroup matrices on Apple GPUs) multiply a whole tile of weights by a whole tile of V, and
+/// 0 times NaN is NaN, so there a non-finite V element reaches the rows that hide its key whenever the key lies inside the key tile the rows share. Keys beyond the key lengths,
+/// or beyond the last key any query row of the block of rows can see under the causal rule, are never read; a key hidden only by the mask, or by the causal rule for some of the rows,
+/// is. Keep V finite (zero padding rows) when running on matrix hardware.</para>
 /// <para><b>Variants.</b> Keys are folded into each query row one at a time with the online normaliser, in increasing key order, from key and value tiles in
 /// workgroup memory. With subgroup shuffles (<see cref="Variant"/> <c>pairs</c>) two neighbouring threads share a row and each holds half of the head
 /// dimension, which halves the registers per thread (this matters on Apple GPUs); the halves of a dot product are added after one shuffle, and a sum of two

@@ -14,6 +14,11 @@ internal sealed unsafe partial class MetalDevice
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
         }
 
+        if (desc.Usage == BufferUsage.None)
+        {
+            throw new ArgumentException("a buffer needs at least one BufferUsage; BufferUsage.None is no usage", nameof(desc));
+        }
+
         // Metal's debug layer ends the process for a length above the device's maximum, so the size is refused before the call.
         var limit = Capabilities.Compute.MaxBufferBytes;
         if (limit != 0 && desc.Size > limit)
@@ -50,6 +55,7 @@ internal sealed unsafe partial class MetalDevice
             throw new ArgumentOutOfRangeException(nameof(desc), "mip levels, array layers and sample count must be at least 1 (use new TextureDesc(...) rather than default)");
         }
 
+        GpuChecks.TextureFormatAndUsage(desc);
         if (desc.SampleCount > 1 && (desc.MipLevels > 1 || desc.ArrayLayers > 1 || desc.Dimension != TextureDimension.D2))
         {
             throw new ArgumentException("multisampled textures are 2D with one mip level and one layer", nameof(desc));
@@ -531,7 +537,7 @@ internal sealed unsafe partial class MetalDevice
                 }
             }
 
-            var pipe = new MetalGraphicsPipeline
+            var pipe = new MetalGraphicsPipeline(desc.Label)
             {
                 Owner = this,
                 Layout = layout,

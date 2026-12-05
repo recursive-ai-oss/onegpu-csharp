@@ -205,7 +205,14 @@ public sealed class ConvKernels : IDisposable
             colPerImage = splits > 1 ? splits * yImage : 0;
         }
 
-        return new ConvScratch(colPerImage * problem.Batch, accPerImage * problem.Batch, colPerImage, accPerImage);
+        // Halves move as 32-bit pairs, so a half column buffer of an odd count is rounded up to a whole word.
+        var colTotal = colPerImage * problem.Batch;
+        if (half && colTotal % 2 == 1)
+        {
+            colTotal++;
+        }
+
+        return new ConvScratch(colTotal, accPerImage * problem.Batch, colPerImage, accPerImage);
     }
 
     /// <summary>The scratch a transposed convolution needs: float32 columns (the matrix product's result), for both element types. See <see cref="Scratch(in ConvProblem, bool)"/>.</summary>
@@ -426,7 +433,13 @@ public sealed class ConvKernels : IDisposable
             cols = columns ?? OwnColumns<T>(colPerImage, chunk);
             CheckScratchOffset(ConvName, nameof(columns), columnsOffset, cols.Length);
             var colsAvailable = cols.Length - columnsOffset;
-            chunk = Math.Min(chunk, (colsAvailable - (half ? 1 : 0)) / colPerImage);
+            chunk = Math.Min(chunk, colsAvailable / colPerImage);
+            // Halves are read and written as 32-bit pairs, so the pair holding the last element must lie inside the buffer: only a buffer of odd length loses an image.
+            while (half && chunk >= 1 && chunk * colPerImage % 2 == 1 && chunk * colPerImage + 1 > colsAvailable)
+            {
+                chunk--;
+            }
+
             if (chunk < 1)
             {
                 throw new GpuKernelShapeException(ConvName, nameof(columns), $"the scratch holds {colsAvailable} elements from its offset; one image needs {colPerImage}");

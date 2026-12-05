@@ -47,6 +47,12 @@ internal sealed unsafe partial class VulkanDevice
             shader |= DeviceFeatures.Int64;
         }
 
+        // SPIR-V Int64Atomics needs shaderInt64 and either of the two atomics features (Vulkan 1.3, appendix "Capabilities").
+        if (features.shaderInt64 != 0 && (f12.shaderBufferInt64Atomics != 0 || f12.shaderSharedInt64Atomics != 0))
+        {
+            shader |= DeviceFeatures.Int64Atomics;
+        }
+
         if (f11.storageBuffer16BitAccess != 0)
         {
             shader |= DeviceFeatures.StorageBuffer16;
@@ -176,8 +182,17 @@ internal sealed unsafe partial class VulkanDevice
 
         var st = AcquireStaging((ulong)destination.Length, true);
         var enc = (VulkanEncoder)BeginCommands();
-        enc.CopyBufferToRaw(b, offset, st.Buffer, (ulong)destination.Length);
-        Submit(enc);
+        try
+        {
+            enc.CopyBufferToRaw(b, offset, st.Buffer, (ulong)destination.Length);
+            Submit(enc);
+        }
+        catch
+        {
+            // The copy never reached the queue (a lost device fails the submission), so nothing waits on this memory: give it back to the pool, which teardown frees.
+            ReleaseStaging(st);
+            throw;
+        }
 
         if (!_readbackPool.TryPop(out var op))
         {

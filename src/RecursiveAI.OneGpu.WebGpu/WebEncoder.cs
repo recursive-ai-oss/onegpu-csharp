@@ -213,14 +213,18 @@ internal sealed class WebEncoder : GpuCommandEncoder
     public override void CopyTextureToBuffer(GpuTexture source, uint mipLevel, uint layer, GpuBuffer destination, ulong destinationOffset)
     {
         Idle();
-        Validate.Subresource(source, mipLevel, layer);
+        var src = GpuChecks.Use(_device, source, nameof(source));
+        var dst = GpuChecks.Use(_device, destination, nameof(destination));
+        GpuChecks.BufferTextureCopy(dst, destinationOffset, src, mipLevel, layer, intoTexture: false);
         _s.U(Op.CopyTextureToBuffer).U(((IWebGpuObject)source).Id).U(mipLevel).U(layer).U(((WebBuffer)destination).Id).U(destinationOffset);
     }
 
     public override void CopyBufferToTexture(GpuBuffer source, ulong sourceOffset, GpuTexture destination, uint mipLevel, uint layer)
     {
         Idle();
-        Validate.Subresource(destination, mipLevel, layer);
+        var src = GpuChecks.Use(_device, source, nameof(source));
+        var dst = GpuChecks.Use(_device, destination, nameof(destination));
+        GpuChecks.BufferTextureCopy(src, sourceOffset, dst, mipLevel, layer, intoTexture: true);
         _s.U(Op.CopyBufferToTexture).U(((WebBuffer)source).Id).U(sourceOffset).U(((IWebGpuObject)destination).Id).U(mipLevel).U(layer);
     }
 

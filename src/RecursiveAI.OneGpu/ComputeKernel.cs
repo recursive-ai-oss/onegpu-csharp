@@ -113,11 +113,27 @@ public abstract partial class GpuDevice
     /// <param name="data">Initial contents; at least one element.</param>
     /// <param name="usage">Every use the buffer will have; it must include <see cref="BufferUsage.CopyDestination"/>.</param>
     /// <param name="label">Optional name shown in debugging tools.</param>
+    /// <exception cref="ArgumentException"><paramref name="usage"/> lacks <see cref="BufferUsage.CopyDestination"/> (nothing is created) or is <see cref="BufferUsage.None"/>.</exception>
     public GpuBuffer<T> CreateBuffer<T>(ReadOnlySpan<T> data, BufferUsage usage, string? label)
         where T : unmanaged
     {
+        // Refuse before anything is created, so a refused call leaves no buffer behind.
+        if ((usage & BufferUsage.CopyDestination) == 0)
+        {
+            throw new ArgumentException("usage must include BufferUsage.CopyDestination so the data can be uploaded", nameof(usage));
+        }
+
         var buffer = CreateBuffer<T>(data.Length, usage, label);
-        buffer.Write(data);
+        try
+        {
+            buffer.Write(data);
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+
         return buffer;
     }
 

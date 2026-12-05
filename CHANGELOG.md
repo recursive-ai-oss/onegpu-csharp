@@ -2,18 +2,44 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-05
 
 ### Fixed
 
+- Vulkan: upload staging memory (`GpuMemoryStats.StagingBytes`) stays within `GpuDevice.StagingBudgetBytes` as documented. A burst of writes larger than a staging chunk used to get a buffer each; a write that would pass the budget now waits for the GPU to finish earlier uploads.
+- A command encoder that is open when an object is disposed no longer risks using a destroyed object: on Vulkan a disposed buffer, texture or pipeline is released only after every encoder that was open at the time has been submitted and has run (before, another encoder submitted first could release it).
+- `CreateBuffer<T>(data, usage)` without `BufferUsage.CopyDestination` throws before creating anything, so a refused call no longer leaves a buffer behind (Metal and Vulkan).
+- `CreateBuffer` with `BufferUsage.None` throws `ArgumentException` instead of passing a zero usage to the driver (Vulkan, Metal).
+- `CreateTimestampSet` on a queue without timestamps throws `GpuUnsupportedException` with `Capability` set to `Timestamps`.
+- Metal: `GpuAdapterInfo.ApiVersion` is `major.minor.patch` (for example `4.0.0`), as documented, instead of `Metal 4`.
+- Vulkan: `GpuComputeCapabilities.ShaderFeatures` includes `Int64Atomics` when the device reports 64-bit buffer or shared atomics, and kernels that need them are admitted.
+- `GpuComputePipeline.Label` and `GpuGraphicsPipeline.Label` return the label given at creation on every backend.
+- `GpuSwapchain.AcquireTimeout` is at most 60 seconds, as documented: a longer value is clamped to 60 seconds.
+- Vulkan: a surface query that fails with `VK_ERROR_INITIALIZATION_FAILED` on a swapchain that was already built (NVIDIA's answer for a destroyed X window) is reported as `GpuSurfaceLostException`.
+- Vulkan: `TryAcquire` and `Present` throw `GpuSurfaceLostException` whenever the driver reports `VK_ERROR_SURFACE_LOST_KHR`, including from the surface queries made before an acquire (after the window is destroyed).
+- WebGPU: an object disposed while several encoders are open is destroyed after the commands of every one of them, not after whichever encoder is submitted first (the browser failed the later submission).
+- Textures: a texture description or copy no backend can honour is refused with a typed exception before it reaches the driver, the same on Vulkan, Metal and WebGPU (found by conformance testing; before, the validation layer reported errors, Metal's API validation ended the process, or the browser rejected the command later).
+  - `CreateTexture` refuses `GpuFormat.Undefined` and `TextureUsage.None`, a sample count that is not 1, 2, 4 or 8 (Metal aborted on 3), and, on Vulkan, a count the device does not list for the format and uses (lavapipe lists 1 and 4 but not 2).
+  - `CreateTexture` refuses `TextureUsage.Storage` with sRGB, `Rg11B10Float` and depth formats (`GpuUnsupportedException`); `Rg11B10Float` is now refused on every backend, as its documentation always said.
+  - `CopyBufferToTexture` and `CopyTextureToBuffer` check usages, mip and layer, that the buffer offset is a multiple of the texel size, and that the level fits in the buffer after the offset, on every backend; a browser rejected some of these later without raising.
+  - `GpuFormat.Depth32FloatStencil8`: `WriteTexture` and `ReadTexture` copy depth and stencil as separate aspects (one aspect per copy, as Vulkan requires) and interleave them into 8 bytes per texel (depth, stencil, three zero bytes); see `GpuFormat.Depth32FloatStencil8`. Buffer copies of this format are refused on every backend, and so is `WriteTexture` in a browser (WebGPU has no copy into its depth aspect).
+- WebGPU: a copy between a buffer and a one-row texture level whose row is not a multiple of 256 bytes (for example 9 texels of `R16Float`) no longer passes an unaligned `bytesPerRow`.
+- WebGPU: a depth texture bound to a sampled-texture slot gets the layout its format needs (`unfilterable-float` with non-filtering samplers) instead of `float`.
+- WebGPU: storage-texture bindings of formats WebGPU cannot read and write in one binding (everything except `r32float`, `r32uint`, `r32sint`) are write-only, whatever the shader's `read_write` declaration said; a shader that loads from such a texture still fails with the browser's message.
 - WebGPU: sizes, ranges and layouts the browser would reject asynchronously are refused with a typed exception before they are recorded: a buffer above `MaxBufferBytes` (`GpuUnsupportedException`), a buffer binding whose offset is misaligned or whose range leaves the buffer, a dynamic offset that moves a range past the end of its buffer, and layout entries that give one `(set, binding)` two different kinds, counts or dynamic settings (`ArgumentException`; before, a count conflict ended in a script `RangeError` and a kind conflict was accepted).
 - WebGPU: `CreateTimestampSet` throws `GpuUnsupportedException` (`Capability` is `Timestamps`) because the backend reports no timestamps, as its documentation says; it used to return a set that never read.
 - WebGPU: `CreateSwapchain` on a canvas that does not exist throws `GpuUnsupportedException` instead of a `JSException`.
 - WebGPU: a bind group set before the pipeline is no longer dropped when the pipeline's layout is another object that declares the same entries for that set ("No bind group set at group index 0").
+- Kernels: `ConvKernels.Encode` for `Half` accepted a caller column buffer only when it held one element more than the shape needs; a buffer of exactly the size `Scratch` reports now works. A `Half` column scratch of an odd element count is now reported rounded up to a whole 32-bit word.
+- Kernels: the recurrent family's float32 input projection uses the deterministic matrix product in both modes, so `Fast` and `Deterministic` give the same bits for RNN, GRU and LSTM on every device (on Apple GPUs `Fast` used matrix hardware with a different summation order). Half precision keeps the mode's product.
+- Vulkan: a blocking or asynchronous read whose submission or wait fails (for example a lost device) returns its staging buffer to the pool instead of leaking it past device teardown.
+- Documentation: `docs/kernels.md` said both that `Concat` accepts inputs in its output's buffer and that it refuses them; it accepts non-overlapping ranges (only `Slice` refuses a shared buffer). The attention docs now state that on matrix-hardware kernels a NaN or infinity in the V of a mask-hidden key can reach the output.
 
 ### Changed
 
+- Vulkan: with validation on, `Dispose` of a device lists every object that was never disposed in `TakeValidationMessages` (one `leak:` line per object, with its kind and label; Metal lists each live buffer). A lost device lists none. WebGPU and Vulkan release an object disposed while encoders are open only after all of them were submitted. Since 1.1.1 such objects were destroyed quietly with the device, which hid leaks.
 - WebGPU: a swapchain's canvas is configured with the format the browser prefers (`getPreferredCanvasFormat()`), which avoids an extra copy on every frame, and `GpuSwapchain.Format` reports it (`Rgba8Unorm` or `Bgra8Unorm`, with the `Srgb` variant when asked; before it was always `Bgra8`). Code that assumed a BGRA swapchain on the browser must read `Format`.
+- Build: OneShader 1.7.3 (was 1.7.0).
 
 ## [1.1.2] - 2026-12-04
 

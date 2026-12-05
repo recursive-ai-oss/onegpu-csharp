@@ -332,6 +332,11 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     static VkImageSubresourceLayers Layers(VulkanTexture t, uint mip, uint layer) =>
         new() { aspectMask = t.Aspect, mipLevel = mip, baseArrayLayer = layer, layerCount = 1 };
 
+    // A buffer copy names one aspect (VUID-VkBufferImageCopy-aspectMask-09103), so Depth32FloatStencil8 moves as two regions of one call:
+    // depth (4 bytes per texel) at the staging offset and stencil (1 byte per texel) after it. DepthStencilLayout converts to the 8-byte texel.
+    static VkImageSubresourceLayers AspectLayers(VulkanTexture t, uint mip, uint layer, VkImageAspectFlagBits aspect) =>
+        new() { aspectMask = aspect, mipLevel = mip, baseArrayLayer = layer, layerCount = 1 };
+
     static void ValidateSubresource(VulkanTexture t, uint mip, uint layer)
     {
         if (mip >= t.MipLevels || layer >= t.ArrayLayers)
@@ -412,22 +417,45 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     {
         Barrier(dst, Use.CopyDestination);
         OrderStagingAccess();
-        var region = new VkBufferImageCopy
+        var regions = stackalloc VkBufferImageCopy[2];
+        var n = 1;
+        regions[0] = new VkBufferImageCopy
         {
             bufferOffset = srcOffset,
             imageSubresource = Layers(dst, r.MipLevel, r.Layer),
             imageOffset = new VkOffset3D { x = (int)r.X, y = (int)r.Y, z = (int)r.Z },
             imageExtent = new VkExtent3D { width = r.Width, height = r.Height, depth = r.Depth },
         };
-        _dev.Fns.vkCmdCopyBufferToImage(Current, staging, dst.Handle, VkImageLayout.TransferDstOptimal, 1, &region);
+        if (dst.Format == GpuFormat.Depth32FloatStencil8)
+        {
+            regions[0].imageSubresource = AspectLayers(dst, r.MipLevel, r.Layer, VkImageAspectFlagBits.Depth);
+            regions[1] = regions[0];
+            regions[1].bufferOffset = srcOffset + DepthStencilLayout.DepthBytes((ulong)r.Width * r.Height * r.Depth);
+            regions[1].imageSubresource = AspectLayers(dst, r.MipLevel, r.Layer, VkImageAspectFlagBits.Stencil);
+            n = 2;
+        }
+
+        _dev.Fns.vkCmdCopyBufferToImage(Current, staging, dst.Handle, VkImageLayout.TransferDstOptimal, (uint)n, regions);
     }
 
     internal void CopyTextureToRaw(VulkanTexture src, uint mip, uint layer, VkBuffer staging)
     {
         Barrier(src, Use.CopySource);
         OrderStagingAccess();
-        var region = new VkBufferImageCopy { bufferOffset = 0, imageSubresource = Layers(src, mip, layer), imageExtent = LevelExtent(src, mip) };
-        _dev.Fns.vkCmdCopyImageToBuffer(Current, src.Handle, VkImageLayout.TransferSrcOptimal, staging, 1, &region);
+        var regions = stackalloc VkBufferImageCopy[2];
+        var n = 1;
+        var extent = LevelExtent(src, mip);
+        regions[0] = new VkBufferImageCopy { bufferOffset = 0, imageSubresource = Layers(src, mip, layer), imageExtent = extent };
+        if (src.Format == GpuFormat.Depth32FloatStencil8)
+        {
+            regions[0].imageSubresource = AspectLayers(src, mip, layer, VkImageAspectFlagBits.Depth);
+            regions[1] = regions[0];
+            regions[1].bufferOffset = DepthStencilLayout.DepthBytes((ulong)extent.width * extent.height * extent.depth);
+            regions[1].imageSubresource = AspectLayers(src, mip, layer, VkImageAspectFlagBits.Stencil);
+            n = 2;
+        }
+
+        _dev.Fns.vkCmdCopyImageToBuffer(Current, src.Handle, VkImageLayout.TransferSrcOptimal, staging, (uint)n, regions);
     }
 
     public override void CopyTextureToBuffer(GpuTexture source, uint mipLevel, uint layer, GpuBuffer destination, ulong destinationOffset)
@@ -435,13 +463,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         EnsureNoPass();
         var t = (VulkanTexture)GpuChecks.Use(_dev, source, nameof(source));
         var d = (VulkanBuffer)GpuChecks.Use(_dev, destination, nameof(destination));
-        if ((t.Usage & TextureUsage.CopySource) == 0 || (d.Usage & BufferUsage.CopyDestination) == 0)
-        {
-            throw new ArgumentException("copy needs CopySource on the texture and CopyDestination on the buffer");
-        }
-
-        ValidateSubresource(t, mipLevel, layer);
-        GpuChecks.Range(d.Size, destinationOffset, GpuDevice.LevelByteSize(t.Format, t.Width, t.Height, t.Depth, mipLevel), nameof(destinationOffset), "the texture level does not fit in the buffer");
+        GpuChecks.BufferTextureCopy(d, destinationOffset, t, mipLevel, layer, intoTexture: false);
         Barrier(t, Use.CopySource);
         Barrier(d, Use.CopyDestination);
         var region = new VkBufferImageCopy { bufferOffset = destinationOffset, imageSubresource = Layers(t, mipLevel, layer), imageExtent = LevelExtent(t, mipLevel) };
@@ -453,13 +475,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         EnsureNoPass();
         var s = (VulkanBuffer)GpuChecks.Use(_dev, source, nameof(source));
         var t = (VulkanTexture)GpuChecks.Use(_dev, destination, nameof(destination));
-        if ((s.Usage & BufferUsage.CopySource) == 0 || (t.Usage & TextureUsage.CopyDestination) == 0)
-        {
-            throw new ArgumentException("copy needs CopySource on the buffer and CopyDestination on the texture");
-        }
-
-        ValidateSubresource(t, mipLevel, layer);
-        GpuChecks.Range(s.Size, sourceOffset, GpuDevice.LevelByteSize(t.Format, t.Width, t.Height, t.Depth, mipLevel), nameof(sourceOffset), "the texture level does not fit in the buffer");
+        GpuChecks.BufferTextureCopy(s, sourceOffset, t, mipLevel, layer, intoTexture: true);
         Barrier(s, Use.CopySource);
         Barrier(t, Use.CopyDestination);
         var region = new VkBufferImageCopy { bufferOffset = sourceOffset, imageSubresource = Layers(t, mipLevel, layer), imageExtent = LevelExtent(t, mipLevel) };

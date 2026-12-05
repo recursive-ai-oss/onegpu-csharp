@@ -138,8 +138,17 @@ public abstract class GpuSwapchain : GpuObject
     /// <summary>
     /// How long <see cref="TryAcquire"/> waits for a free backbuffer before it gives up and returns <see cref="AcquireStatus.Skipped"/>.
     /// A window the system never shows (or never releases images for) would otherwise block the frame loop forever. Default 2 seconds: far longer than a healthy frame, short enough that a stalled window system shows up as skipped frames.
+    /// At most 60 seconds: a longer value is clamped to 60 seconds when set, and the property reads back what is used. A negative value waits not at all.
     /// </summary>
-    public TimeSpan AcquireTimeout { get; set; } = TimeSpan.FromSeconds(2);
+    public TimeSpan AcquireTimeout
+    {
+        get => _acquireTimeout;
+        set => _acquireTimeout = value > MaxAcquireTimeout ? MaxAcquireTimeout : value;
+    }
+
+    internal static readonly TimeSpan MaxAcquireTimeout = TimeSpan.FromSeconds(60);
+
+    TimeSpan _acquireTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>Tells the swapchain the window's new size in pixels. It is rebuilt at the next acquire.</summary>
     public abstract void Resize(uint width, uint height);
@@ -207,10 +216,23 @@ public abstract class GpuCommandEncoder
     /// <summary>Copies bytes between buffers.</summary>
     public abstract void CopyBuffer(GpuBuffer source, ulong sourceOffset, GpuBuffer destination, ulong destinationOffset, ulong size);
 
-    /// <summary>Copies a texture mip level into a buffer with tightly packed rows.</summary>
+    /// <summary>
+    /// Copies a texture mip level into a buffer with tightly packed rows. The texture needs <see cref="TextureUsage.CopySource"/> and the buffer
+    /// <see cref="BufferUsage.CopyDestination"/>; the offset is a multiple of <see cref="GpuDevice.BytesPerTexel"/> and the level
+    /// (<see cref="GpuDevice.LevelByteSize(GpuFormat, uint, uint, uint)"/> bytes) fits in the buffer after it. Not available for <see cref="GpuFormat.Depth32FloatStencil8"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">A usage is missing, or the offset is not a multiple of the texel size.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The mip level or layer does not exist, or the level does not fit in the buffer.</exception>
     public abstract void CopyTextureToBuffer(GpuTexture source, uint mipLevel, uint layer, GpuBuffer destination, ulong destinationOffset);
 
-    /// <summary>Copies tightly packed rows from a buffer into a texture mip level.</summary>
+    /// <summary>
+    /// Copies tightly packed rows from a buffer into a texture mip level. The buffer needs <see cref="BufferUsage.CopySource"/> and the texture
+    /// <see cref="TextureUsage.CopyDestination"/>; the offset is a multiple of <see cref="GpuDevice.BytesPerTexel"/> and the level fits in the buffer after it.
+    /// Browsers copy through their own row padding, so rows of any width work there too.
+    /// </summary>
+    /// <exception cref="ArgumentException">A usage is missing, or the offset is not a multiple of the texel size.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The mip level or layer does not exist, or the level does not fit in the buffer.</exception>
+    /// <exception cref="GpuUnsupportedException">The texture is <see cref="GpuFormat.Depth32FloatStencil8"/> (use <see cref="GpuDevice.WriteTexture(GpuTexture, uint, uint, ReadOnlySpan{byte})"/> and <see cref="GpuDevice.ReadTexture"/>).</exception>
     public abstract void CopyBufferToTexture(GpuBuffer source, ulong sourceOffset, GpuTexture destination, uint mipLevel, uint layer);
 
     /// <summary>

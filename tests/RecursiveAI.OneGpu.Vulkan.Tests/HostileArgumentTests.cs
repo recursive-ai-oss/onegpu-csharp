@@ -332,7 +332,7 @@ public sealed class HostileArgumentTests
         }
 
         d.Dispose();
-        Assert.Empty(d.TakeValidationMessages());
+        var early = d.TakeValidationMessages();
         group.Dispose();
         result.Dispose();
         kernel.Dispose();
@@ -342,8 +342,9 @@ public sealed class HostileArgumentTests
             Thread.Sleep(3000);
         }
 
-        var messages = d.TakeValidationMessages();
-        Assert.True(messages.Length == 0, "validation layer reported:\n" + string.Join("\n", messages));
+        // The device was lost, so teardown is silent: no leak lines, and the validation layer has nothing to say either.
+        var messages = early.Concat(d.TakeValidationMessages()).ToArray();
+        Assert.True(messages.Length == 0, "unexpected messages:\n" + string.Join("\n", messages));
     }
 
     static void Submit(GpuDevice d, GpuComputeKernel kernel, GpuBindGroup group, uint iterations)

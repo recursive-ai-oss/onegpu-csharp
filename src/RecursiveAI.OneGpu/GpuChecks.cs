@@ -80,4 +80,81 @@ internal static class GpuChecks
             throw new ArgumentException($"binding {binding} covers bytes {offset} + {(size == 0 ? "to the end" : size.ToString(System.Globalization.CultureInfo.InvariantCulture))} of a buffer of {buffer.Size} bytes", parameter);
         }
     }
+
+    /// <summary>
+    /// Checks a texture description for what no backend can create: no format, no use, a storage use the format cannot have, and a sample count
+    /// that is not 1, 2, 4 or 8 (the Vulkan and WebGPU specifications list only those; Metal's validation aborts the process on others).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The format is not a defined one, or the sample count is not 1, 2, 4 or 8.</exception>
+    /// <exception cref="ArgumentException">The usage is empty.</exception>
+    /// <exception cref="GpuUnsupportedException">The format cannot be a storage texture.</exception>
+    internal static void TextureFormatAndUsage(in TextureDesc desc)
+    {
+        if (desc.Format == GpuFormat.Undefined || !Enum.IsDefined(desc.Format))
+        {
+            throw new ArgumentOutOfRangeException(nameof(desc), $"texture format {desc.Format} is not a usable format");
+        }
+
+        if (desc.Usage == TextureUsage.None)
+        {
+            throw new ArgumentException("a texture needs at least one usage (TextureUsage.None creates something nothing can use)", nameof(desc));
+        }
+
+        if (desc.SampleCount is not (1 or 2 or 4 or 8) && desc.SampleCount != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(desc), $"sample count {desc.SampleCount} is not 1, 2, 4 or 8");
+        }
+
+        if ((desc.Usage & TextureUsage.Storage) != 0 && !CanBeStorage(desc.Format))
+        {
+            throw new GpuUnsupportedException($"{desc.Format} cannot be a storage texture", "TextureStorage", "a format that shaders can write through a storage binding", desc.Format.ToString());
+        }
+    }
+
+    /// <summary>Whether shaders can write a format through a storage binding on every backend; sRGB, packed 11/11/10 float and depth formats cannot.</summary>
+    internal static bool CanBeStorage(GpuFormat format) => format is not
+        (GpuFormat.Rgba8UnormSrgb or GpuFormat.Bgra8UnormSrgb or GpuFormat.Rg11B10Float
+        or GpuFormat.Depth32Float or GpuFormat.Depth32FloatStencil8 or GpuFormat.Depth16Unorm);
+
+    /// <summary>
+    /// Checks a copy between a buffer and one mip level and layer of a texture, the same way on every backend and before any driver call: usages
+    /// of both objects, the mip and layer exist, the buffer offset is a multiple of the texel size (Vulkan VUID-vkCmdCopyBufferToImage-dstImage-07975,
+    /// WebGPU 13.5, Metal's blit validation) and the level's bytes lie inside the buffer.
+    /// </summary>
+    /// <exception cref="ArgumentException">A usage is missing or the offset is misaligned.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The mip or layer does not exist, or the level does not fit in the buffer after the offset.</exception>
+    /// <exception cref="GpuUnsupportedException">The texture is Depth32FloatStencil8.</exception>
+    internal static void BufferTextureCopy(GpuBuffer buffer, ulong offset, GpuTexture texture, uint mip, uint layer, bool intoTexture)
+    {
+        var bufferUsage = intoTexture ? BufferUsage.CopySource : BufferUsage.CopyDestination;
+        var textureUsage = intoTexture ? TextureUsage.CopyDestination : TextureUsage.CopySource;
+        if ((buffer.Usage & bufferUsage) == 0)
+        {
+            throw new ArgumentException($"the buffer needs BufferUsage.{bufferUsage} for this copy", nameof(buffer));
+        }
+
+        if ((texture.Usage & textureUsage) == 0)
+        {
+            throw new ArgumentException($"the texture needs TextureUsage.{textureUsage} for this copy", nameof(texture));
+        }
+
+        if (mip >= texture.MipLevels || layer >= texture.ArrayLayers)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mip), "mip level or layer out of range");
+        }
+
+        if (texture.Format == GpuFormat.Depth32FloatStencil8)
+        {
+            // The two aspects are separate copies on every platform and a buffer holds one layout, so these go through WriteTexture and ReadTexture.
+            throw new GpuUnsupportedException("buffer copies of a Depth32FloatStencil8 texture are not provided (depth and stencil copy as separate aspects); use WriteTexture and ReadTexture", "TextureCopy", "a buffer copy of one aspect", "Depth32FloatStencil8");
+        }
+
+        var texel = GpuDevice.BytesPerTexel(texture.Format);
+        if (offset % texel != 0)
+        {
+            throw new ArgumentException($"the buffer offset {offset} is not a multiple of the texel size of {texture.Format} ({texel} bytes)", nameof(offset));
+        }
+
+        Range(buffer.Size, offset, GpuDevice.LevelByteSize(texture.Format, texture.Width, texture.Height, texture.Depth, mip), nameof(offset), "the texture level does not fit in the buffer");
+    }
 }

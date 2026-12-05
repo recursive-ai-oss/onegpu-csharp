@@ -161,8 +161,9 @@ public static unsafe class MetalGpu
         var name = Objc.ToManaged(Msg.Obj(device, Sel.name));
         var unified = Msg.Flag(device, Sel.hasUnifiedMemory);
         var kind = unified ? AdapterKind.Integrated : AdapterKind.Discrete;
-        // MTLGPUFamilyMetal3 is 5001 and MTLGPUFamilyMetal4 is 5002.
-        var api = Msg.Flag(device, Sel.supportsFamily_, (nint)5002) ? "Metal 4" : Msg.Flag(device, Sel.supportsFamily_, (nint)5001) ? "Metal 3" : "Metal 2";
+        // MTLGPUFamilyMetal3 is 5001 and MTLGPUFamilyMetal4 is 5002. Metal has no minor or patch version for a GPU family, so those are 0; the
+        // text has the same "major.minor.patch" shape as on Vulkan.
+        var api = Msg.Flag(device, Sel.supportsFamily_, (nint)5002) ? "4.0.0" : Msg.Flag(device, Sel.supportsFamily_, (nint)5001) ? "3.0.0" : "2.0.0";
         return new GpuAdapterInfo(name, kind, unified ? 0x106Bu : 0u, 0, api);
     }
 }

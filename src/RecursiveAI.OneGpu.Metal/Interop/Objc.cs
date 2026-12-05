@@ -229,4 +229,5 @@ internal static class MT
 
     // MTLBlitOption
     public const nuint BlitDepthFromDepthStencil = 1;
+    public const nuint BlitStencilFromDepthStencil = 2;
 }

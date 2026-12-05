@@ -74,7 +74,7 @@ internal sealed unsafe partial class MetalDevice
         ThrowIfDisposed();
         if (!_caps.Timestamps)
         {
-            throw new GpuUnsupportedException($"{Adapter.Name} cannot sample GPU timestamps at pass boundaries");
+            throw new GpuUnsupportedException($"{Adapter.Name} cannot sample GPU timestamps at pass boundaries", nameof(GpuCapabilities.Timestamps), "GPU counter sampling at pass boundaries", "not supported");
         }
 
         if (count is 0 or > MaxTimestampQueries)

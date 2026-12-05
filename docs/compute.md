@@ -78,6 +78,19 @@ with unsigned arithmetic that cannot wrap (an offset near 2^64 is refused, not w
 - Allocation: a buffer or texture larger than `GpuComputeCapabilities.MaxBufferBytes` (the driver's largest allocation, capped by the biggest
   device-local memory heap) throws `GpuUnsupportedException` for buffers and `GpuOutOfMemoryException` for a texture or buffer whose memory
   requirement exceeds its heap; nothing is left allocated.
+- Textures: `CreateTexture` refuses `GpuFormat.Undefined`, an undefined format value and `TextureUsage.None` (`ArgumentOutOfRangeException`/
+  `ArgumentException`), a sample count that is not 1, 2, 4 or 8 (`ArgumentOutOfRangeException`), and `TextureUsage.Storage` with an sRGB,
+  `Rg11B10Float` or depth format (`GpuUnsupportedException` on every backend, because no backend lets a shader write them). On Vulkan a sample count
+  the device does not list for the texture's uses (`framebuffer*`, `sampledImage*` and `storageImage` sample-count limits; software devices list 1
+  and 4 but not 2) throws `GpuUnsupportedException`.
+- Buffer/texture copies (`CopyBufferToTexture`, `CopyTextureToBuffer`): the buffer needs `CopySource` (into a texture) or `CopyDestination` (out of
+  one), the texture `CopyDestination` or `CopySource`; the mip and layer must exist; the buffer offset must be a multiple of the texel size; the
+  whole level must fit in the buffer after the offset. Each failure throws `ArgumentException` (or `ArgumentOutOfRangeException`). The browser copies
+  through rows of its own padding (WebGPU needs 256-byte rows), so any width works there too.
+- `GpuFormat.Depth32FloatStencil8`: the platforms copy depth and stencil as separate aspects, so `WriteTexture` and `ReadTexture` copy each through
+  staging and interleave them into 8 bytes per texel (depth as a little-endian float in bytes 0-3, stencil in byte 4, bytes 5-7 zero on read and
+  ignored on write). `CopyBufferToTexture` and `CopyTextureToBuffer` throw `GpuUnsupportedException` for this format on every backend. In a
+  browser `WriteTexture` throws it too (WebGPU 13.5 has no copy into the depth aspect); `ReadTexture` works there.
 - Bind groups: an entry's `Offset` must be a multiple of `StorageBufferOffsetAlignment` (of the uniform alignment for a constant buffer) and
   `Offset + Size` must lie inside the buffer (`Size` 0 binds to the end, which must not be empty), else `ArgumentException`. A dynamic offset given to
   `SetBindGroup` moves the binding's range; the moved range must still lie inside the buffer, else `ArgumentException`.
@@ -86,7 +99,12 @@ with unsigned arithmetic that cannot wrap (an offset near 2^64 is refused, not w
   that earlier passes may still be writing: its offset and the buffer are checked, and the device's own limits apply to the values it finds
   (a count above the limit is undefined behaviour in Vulkan, so write indirect arguments from a shader that clamps them to `MaxWorkgroupCount`).
 - Lifetimes: using a disposed buffer, texture, bind group or pipeline throws `ObjectDisposedException`; any call on a disposed device does the
-  same (`Dispose` itself may be called again). Dispose a buffer only after the work using it was submitted; the library defers the release.
+  same (`Dispose` itself may be called again). The library defers the release of a disposed object until the GPU has finished with it. On Vulkan an
+  object disposed while command encoders are open (begun and not yet submitted) is released only after every one of those encoders has been
+  submitted and has run, whatever order they are submitted in, so a command that already recorded the object stays valid. An encoder that is
+  begun and never submitted therefore holds back the release of objects disposed meanwhile until the device is disposed.
+- Buffers: `BufferUsage.None` throws `ArgumentException` (a buffer needs at least one use). `CreateBuffer<T>(data, usage)` without
+  `BufferUsage.CopyDestination` throws `ArgumentException` before anything is created.
 - Objects of another device (a buffer, texture, bind group, pipeline, timestamp set or command encoder made by a different `GpuDevice`) throw
   `ArgumentException`.
 
@@ -207,7 +225,8 @@ loses every device on the page.
 ## Memory statistics
 
 `GpuDevice.MemoryStats` covers compute buffers like any other buffer. Vulkan reports the blocks held from the driver, the bytes live
-resources occupy and the staging memory; resources that were disposed count until the GPU has finished with them. Metal reports the
+resources occupy and the staging memory (`StagingBytes`, at most `GpuDevice.StagingBudgetBytes` except for one upload larger than the budget:
+a write that would pass the budget waits for the GPU to finish earlier uploads instead of growing the pool); resources that were disposed count until the GPU has finished with them. Metal reports the
 device's allocated size as reserved and the live buffers (count and bytes) as used; textures are not itemised. WebGPU keeps no tally and
 reports zeros.
 
@@ -231,9 +250,11 @@ the Vulkan backend records which device created each object and sends a message 
 while a `VkDevice` is created or destroyed go to that device. Two devices alive at once never see each other's messages. A message that
 names no object any device owns goes to every live device, because dropping it would hide a real problem.
 
-Call `TakeValidationMessages` again after `Dispose` to see what the layer said while the device was destroyed. `Dispose` first destroys every
-buffer, texture, pipeline and bind group the caller never disposed (once the GPU is idle), then the device, so the layer has no leaked objects to
-list and the memory comes back; disposing one of those objects later does nothing. On Metal a line is added when buffers were still alive.
+Call `TakeValidationMessages` again after `Dispose` to see what was reported while the device was destroyed. `Dispose` first destroys every
+buffer, texture, sampler, shader, pipeline layout, bind group, pipeline and timestamp set the caller never disposed (once the GPU is idle), then the
+device, so the layer has no leaked objects to list and the memory comes back; disposing one of those objects later does nothing. With validation
+on, the Vulkan device lists each such object itself, one line per object starting `leak:` and naming its kind and label, so leak checks keep working.
+On Metal each buffer still alive is listed the same way (kind, label, size) (no total line); other Metal objects are not tracked. A device that was lost lists nothing: its undisposed objects are destroyed silently.
 The test fixtures read the messages after `Dispose` so every suite checks the layer stayed quiet. A command encoder that was begun and never submitted does not leak: the device
 destroys every encoder it made. On Metal an encoder makes its command buffer when it first records something, and the queue blocks the caller at
 about 64 buffers that were made and not committed, so the backend allows 48 such recordings at once and throws `GpuUnsupportedException`

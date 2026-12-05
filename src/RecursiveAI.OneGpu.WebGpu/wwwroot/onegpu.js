@@ -35,12 +35,12 @@ let current = -1;
 function saveState() {
   const c = contexts[current];
   c.O = O; c.M = M; c.device = device; c.queue = queue; c.adapterInfo = adapterInfo; c.messages = messages; c.viewCache = viewCache; c.mipPipelines = mipPipelines;
-  c.pushRing = pushRing; c.pushOff = pushOff; c.lastPushOff = lastPushOff; c.enc = enc; c.rp = rp; c.cp = cp; c.curPipeline = curPipeline; c.curV = curV;
+  c.pushRing = pushRing; c.pushOff = pushOff; c.lastPushOff = lastPushOff; c.enc = enc; c.rp = rp; c.cp = cp; c.curPipeline = curPipeline; c.curV = curV; c.curPl = curPl; c.lastPush = lastPush;
   c.pipeLayout = pipeLayout; c.pending = pending; c.garbage = garbage;
 }
 function loadState(c) {
   O = c.O; M = c.M; device = c.device; queue = c.queue; adapterInfo = c.adapterInfo; messages = c.messages; viewCache = c.viewCache; mipPipelines = c.mipPipelines;
-  pushRing = c.pushRing; pushOff = c.pushOff; lastPushOff = c.lastPushOff; enc = c.enc; rp = c.rp; cp = c.cp; curPipeline = c.curPipeline; curV = c.curV;
+  pushRing = c.pushRing; pushOff = c.pushOff; lastPushOff = c.lastPushOff; enc = c.enc; rp = c.rp; cp = c.cp; curPipeline = c.curPipeline; curV = c.curV; curPl = c.curPl || null; lastPush = c.lastPush || null;
   pipeLayout = c.pipeLayout; pending = c.pending; garbage = c.garbage;
 }
 function newContext() {
@@ -169,6 +169,19 @@ export function setCanvasSize(canvasId, width, height) {
   canvas.width = width; canvas.height = height;
 }
 
+const READ_WRITE_STORAGE = new Set(['r32float', 'r32uint', 'r32sint']);
+
+// An HLSL RWTexture becomes texture_storage_*<format, read_write>, which WebGPU accepts only for the three 32-bit single-channel formats.
+// For any other format the declaration is lowered to write access, unless the shader loads from the texture (then it stays and the
+// module fails to compile with the browser's own message, which names the format).
+function lowerStorageAccess(code) {
+  return code.replace(/var\s+(\w+)\s*:\s*texture_storage_(\w+)<(\w+),\s*read_write>/g, (all, name, dim, fmt) => {
+    if (READ_WRITE_STORAGE.has(fmt)) return all;
+    if (new RegExp('textureLoad\\(\\s*' + name + '\\b').test(code)) return all;
+    return all.replace('read_write', 'write');
+  });
+}
+
 // ---- WGSL declaration scan: the types of the textures and samplers a shader declares ----
 function scanDecls(wgsl) {
   const out = new Map();
@@ -182,7 +195,9 @@ function textureEntry(d, fmtHint) {
   const t = d.type;
   let m;
   if ((m = /^texture_storage_(1d|2d|2d_array|3d)<(\w+),\s*(\w+)>/.exec(t))) {
-    return { storageTexture: { access: m[3] === 'read' ? 'read-only' : m[3] === 'read_write' ? 'read-write' : 'write-only', format: m[2], viewDimension: m[1].replace('_', '-') } };
+    // WebGPU 26.1.1: read-write storage access exists for r32float, r32uint and r32sint only; the shader declaration is made to match (see lowerStorageAccess).
+    const rw = m[3] === 'read_write' && READ_WRITE_STORAGE.has(m[2]);
+    return { storageTexture: { access: m[3] === 'read' ? 'read-only' : rw ? 'read-write' : 'write-only', format: m[2], viewDimension: m[1].replace('_', '-') } };
   }
   const dims = { '1d': '1d', '2d': '2d', '2d_array': '2d-array', 'cube': 'cube', 'cube_array': 'cube-array', '3d': '3d' };
   if ((m = /^texture_depth_(multisampled_)?(2d_array|2d|cube_array|cube)/.exec(t))) {
@@ -201,11 +216,11 @@ function textureEntry(d, fmtHint) {
 // A pipeline layout in WebGPU is explicit about each texture's dimension, but the engine's layouts are shared by shaders that bind
 // different views at the same slot (a 2D panorama and a cube map) and by entry points that each use only some slots. So the WebGPU layout
 // is made per set of shaders (a variant), and a bind group is made against the variant of the pipeline it is used with.
-function variantFor(L, shaders) {
-  const key = shaders.map(x => x.sid).join(',');
+function variantFor(L, shaders, depthSig = '') {
+  const key = shaders.map(x => x.sid).join(',') + (depthSig ? '|' + depthSig : '');
   let V = L.variants.get(key);
   if (V) return V;
-  V = { L, pl: null, bgls: null, sets: [], pushGroup: -1, pushBinding: -1, pushBG: null, pushBuf: null };
+  V = { L, depthSig, pl: null, bgls: null, sets: [], pushGroup: -1, pushBinding: -1, pushBG: null, pushBuf: null };
   L.variants.set(key, V);
   const decls = new Map();
   for (const sh of shaders) for (const [k, v] of sh.decls) if (!decls.has(k)) decls.set(k, v);
@@ -222,7 +237,7 @@ function variantFor(L, shaders) {
       case 1: e.buffer = { type: 'storage', hasDynamicOffset: !!b.dynamic }; break;
       case 2: e.buffer = { type: 'read-only-storage', hasDynamicOffset: !!b.dynamic }; break;
       case 3: case 5: {
-        const te = d && textureEntry(d, b.unfilterable ? 'unfilterable' : '');
+        const te = d && textureEntry(d, b.unfilterable || depthSig.includes(';' + b.set + ':' + b.binding + ';') ? 'unfilterable' : '');
         if (!te) continue;   // a slot this pipeline's shaders do not declare is left out of its layout
         Object.assign(e, te);
         break;
@@ -231,7 +246,8 @@ function variantFor(L, shaders) {
         // A sampler the pipeline's shaders do not declare is left out, as textures are: a layout entry of the wrong kind
         // (filtering for the shadow map's comparison sampler) makes every bind group of the set invalid.
         if (!d) continue;
-        e.sampler = { type: /sampler_comparison/.test(d.type) ? 'comparison' : 'filtering' };
+        // A depth texture is bound as unfilterable-float (WebGPU 8.1.1), and a texture of that sample type pairs only with a non-filtering sampler.
+        e.sampler = { type: /sampler_comparison/.test(d.type) ? 'comparison' : depthSig ? 'non-filtering' : 'filtering' };
         break;
     }
     entries[b.set].push(e);
@@ -429,6 +445,46 @@ function setSignature(L, set) {
 }
 function sameSetLayout(a, b, set) { return a === b || setSignature(a, set) === setSignature(b, set); }
 let pending = new Map();   // set index -> the bind group last set in this pass
+
+// WebGPU 8.1.1: a depth-format texture binds as sample type "depth" or "unfilterable-float", never "float", which is what a shader's
+// texture_2d<f32> gets by default. The format of the texture is known only when a bind group naming it is set, so a pipeline made against
+// the default layout gets a sibling made against the layout that fits the depth textures bound with it; the sibling is made once per pattern.
+const lazyPipes = new WeakMap();   // pipeline -> { L, make(V), alts: pattern -> pipeline }
+function depthSigFor(L) {
+  let sig = '';
+  for (const b of L.bindings) {
+    if (b.kind !== 3) continue;
+    const pg = pending.get(b.set);
+    const g = pg && O[pg.gid];
+    if (!g || !sameSetLayout(g.L, L, b.set)) continue;
+    const e = g.entries.find(x => x.binding === b.binding && x.kind === 1);
+    if (e && M[e.id] && isDepth(M[e.id].fmt)) sig += ';' + b.set + ':' + b.binding + ';';
+  }
+  return sig;
+}
+function pipelineFor(base) {
+  const info = lazyPipes.get(base);
+  if (!info) return base;
+  const sig = depthSigFor(info.L);
+  if (!sig) return base;
+  let alt = info.alts.get(sig);
+  if (!alt) {
+    const V = variantFor(info.L, info.shaders, sig);
+    alt = info.make(V);
+    pipeLayout.set(alt, V);
+    info.alts.set(sig, alt);
+  }
+  return alt;
+}
+let curPl = null, lastPush = null;   // the pipeline last set in this pass, and the last push-constant block (to send again after a switch)
+function useLazyPipeline(base, force) {
+  const pl = pipelineFor(base);
+  if (pl === curPl && !force) return false;
+  curPl = pl;
+  curV = pipeLayout.get(pl) || null;
+  (rp || cp).setPipeline(pl);
+  return true;
+}
 function applyBind(set, gid, dyn) {
   const bg = realizeBindGroup(O[gid], curV);
   if (bg) (rp || cp).setBindGroup(set, bg, curV.pushGroup === set ? [...dyn, lastPushOff] : dyn);
@@ -481,8 +537,9 @@ function run(op) {
     case 4: { // shader
       const id = u32(), stage = u32(), entry = str(), code = str(), label = str();
       const pg = u32(), pb = u32();
-      const module = device.createShaderModule({ code, ...lbl(label) });
-      O[id] = { sid: id, module, entry, stage, decls: scanDecls(code), pushGroup: pg - 1, pushBinding: pb - 1 };
+      const wgsl = lowerStorageAccess(code);
+      const module = device.createShaderModule({ code: wgsl, ...lbl(label) });
+      O[id] = { sid: id, module, entry, stage, decls: scanDecls(wgsl), pushGroup: pg - 1, pushBinding: pb - 1 };
       break;
     }
     case 5: { // pipeline layout
@@ -510,8 +567,10 @@ function run(op) {
       const id = u32(), layout = u32(), cs = u32(), label = str();
       const L = O[layout], S = O[cs];
       const V = variantFor(L, [S]);
-      O[id] = device.createComputePipeline({ layout: V.pl, compute: { module: S.module, entryPoint: S.entry }, ...lbl(label) });
+      const make = v => device.createComputePipeline({ layout: v.pl, compute: { module: S.module, entryPoint: S.entry }, ...lbl(label) });
+      O[id] = make(V);
       pipeLayout.set(O[id], V);
+      lazyPipes.set(O[id], { L, shaders: [S], make, alts: new Map() });
       break;
     }
     case 9: { // destroy
@@ -538,7 +597,7 @@ function run(op) {
     case 20: enc = device.createCommandEncoder(); pushOff = 0; lastPushOff = 0; break;
     case 21: { queue.submit([enc.finish()]); enc = null; for (const g of garbage.splice(0)) g.destroy(); break; }
     case 22: {
-      curV = null; pending.clear();
+      curV = null; curPipeline = null; curPl = null; lastPush = null; pending.clear();
       const n = u32();
       const colors = [];
       for (let i = 0; i < n; i++) {
@@ -560,23 +619,31 @@ function run(op) {
       break;
     }
     case 23: rp.end(); rp = null; break;
-    case 24: cp = enc.beginComputePass(); curV = null; pending.clear(); break;
+    case 24: cp = enc.beginComputePass(); curV = null; curPipeline = null; curPl = null; lastPush = null; pending.clear(); break;
     case 25: cp.end(); cp = null; break;
     case 26: {
       const id = u32();
-      curV = pipeLayout.get(O[id]) || null;
-      (rp || cp).setPipeline(O[id]);
+      curPipeline = O[id];
+      useLazyPipeline(curPipeline, true);
       // Bind groups may be set before the pipeline; each is made against the layout of the pipeline it ends up used with.
       // A group is carried over when the new pipeline's layout declares the same entries for that set (as Vulkan's set compatibility
       // does); a group whose set differs is not, and the application binds again after changing to such a pipeline.
       for (const [set, b] of pending) if (curV && sameSetLayout(O[b.gid].L, curV.L, set)) applyBind(set, b.gid, b.dyn);
       break;
     }
-    case 46: { const data = bytes(); pushBlock(curV, data); break; }
+    case 46: { const data = bytes(); lastPush = data; pushBlock(curV, data); break; }
     case 27: {
       const set = u32(), gid = u32(), n = u32();
       const dyn = []; for (let i = 0; i < n; i++) dyn.push(u32());
       pending.set(set, { gid, dyn });
+      if (curPipeline && lazyPipes.has(curPipeline)) {
+        // A bound depth texture can change which layout the pipeline needs: switch pipelines and bind everything again.
+        if (useLazyPipeline(curPipeline, false)) {
+          for (const [s2, b] of pending) if (curV && sameSetLayout(O[b.gid].L, curV.L, s2)) applyBind(s2, b.gid, b.dyn);
+          if (lastPush && curV && curV.L.pushSize > 0) pushBlock(curV, lastPush);
+          break;
+        }
+      }
       if (curV) applyBind(set, gid, dyn);
       break;
     }
@@ -597,11 +664,15 @@ function run(op) {
       const w = Math.max(m.w >> mip, 1), h = Math.max(m.h >> mip, 1), d = m.dim === 2 ? Math.max(m.depth >> mip, 1) : 1;
       const row = w * m.bpt;
       const origin = m.dim === 2 ? [0, 0, 0] : [0, 0, layer];
-      if (row % 256 === 0 || h * d === 1) {
-        enc.copyTextureToBuffer({ texture: O[t], mipLevel: mip, origin }, { buffer: O[b], offset: off, bytesPerRow: row, rowsPerImage: h }, [w, h, d]);
+      const aspect = 'all';
+      // A copy of one row takes no bytesPerRow; a copy of several takes one that is a multiple of 256 (WebGPU 13.5), else each row is its own copy.
+      if (h * d === 1) {
+        enc.copyTextureToBuffer({ texture: O[t], mipLevel: mip, origin, aspect }, { buffer: O[b], offset: off }, [w, 1, 1]);
+      } else if (row % 256 === 0) {
+        enc.copyTextureToBuffer({ texture: O[t], mipLevel: mip, origin, aspect }, { buffer: O[b], offset: off, bytesPerRow: row, rowsPerImage: h }, [w, h, d]);
       } else {
         for (let z = 0; z < d; z++) for (let y = 0; y < h; y++)
-          enc.copyTextureToBuffer({ texture: O[t], mipLevel: mip, origin: [0, y, m.dim === 2 ? z : layer] }, { buffer: O[b], offset: off + (z * h + y) * row }, [w, 1, 1]);
+          enc.copyTextureToBuffer({ texture: O[t], mipLevel: mip, origin: [0, y, m.dim === 2 ? z : layer], aspect }, { buffer: O[b], offset: off + (z * h + y) * row }, [w, 1, 1]);
       }
       break;
     }
@@ -610,7 +681,9 @@ function run(op) {
       const m = M[t];
       const w = Math.max(m.w >> mip, 1), h = Math.max(m.h >> mip, 1), d = m.dim === 2 ? Math.max(m.depth >> mip, 1) : 1;
       const row = w * m.bpt;
-      if (row % 256 === 0 || h * d === 1) {
+      if (h * d === 1) {
+        enc.copyBufferToTexture({ buffer: O[b], offset: off }, { texture: O[t], mipLevel: mip, origin: m.dim === 2 ? [0, 0, 0] : [0, 0, layer] }, [w, 1, 1]);
+      } else if (row % 256 === 0) {
         enc.copyBufferToTexture({ buffer: O[b], offset: off, bytesPerRow: row, rowsPerImage: h }, { texture: O[t], mipLevel: mip, origin: m.dim === 2 ? [0, 0, 0] : [0, 0, layer] }, [w, h, d]);
       } else {
         for (let z = 0; z < d; z++) for (let y = 0; y < h; y++)
@@ -673,23 +746,49 @@ function graphicsPipeline() {
   const samples = u32(), depthClamp = u32(), label = str();
   const L = O[layoutId], VS = O[vsId], PS = psId ? O[psId] : null;
   const V = variantFor(L, PS ? [VS, PS] : [VS]);
-  const desc = {
-    layout: V.pl,
-    vertex: { module: VS.module, entryPoint: VS.entry, buffers },
-    primitive: { topology, cullMode: cull, frontFace: front, ...(depthClamp ? { unclippedDepth: true } : {}) },
-    multisample: { count: samples },
-    ...lbl(label),
+  const make = v => {
+    const desc = {
+      layout: v.pl,
+      vertex: { module: VS.module, entryPoint: VS.entry, buffers },
+      primitive: { topology, cullMode: cull, frontFace: front, ...(depthClamp ? { unclippedDepth: true } : {}) },
+      multisample: { count: samples },
+      ...lbl(label),
+    };
+    if (PS) desc.fragment = { module: PS.module, entryPoint: PS.entry, targets };
+    if (depthStencil) desc.depthStencil = depthStencil;
+    return device.createRenderPipeline(desc);
   };
-  if (PS) desc.fragment = { module: PS.module, entryPoint: PS.entry, targets };
-  if (depthStencil) desc.depthStencil = depthStencil;
-  O[id] = device.createRenderPipeline(desc);
+  O[id] = make(V);
   pipeLayout.set(O[id], V);
+  lazyPipes.set(O[id], { L, shaders: PS ? [VS, PS] : [VS], make, alts: new Map() });
 }
 
 // ---- reads ----
 export async function readTexture(ctx, id, mip, layer, w, h, d, bpt) {
   enter(ctx);
   const m = M[id];
+  // Depth32FloatStencil8: depth and stencil are separate aspect copies (WebGPU 13.5), interleaved here into 8-byte texels (depth bytes 0-3, stencil byte 4).
+  if (m.fmt === 'depth32float-stencil8') {
+    const origin = m.dim === 2 ? [0, 0, 0] : [0, 0, layer];
+    const drow = w * 4, dpad = (drow + 255) & ~255, spad = (w + 255) & ~255;
+    const dbuf = device.createBuffer({ size: dpad * h * d, usage: 8 | 1 });
+    const sbuf = device.createBuffer({ size: spad * h * d, usage: 8 | 1 });
+    const e2 = device.createCommandEncoder();
+    e2.copyTextureToBuffer({ texture: O[id], mipLevel: mip, origin, aspect: 'depth-only' }, { buffer: dbuf, bytesPerRow: dpad, rowsPerImage: h }, [w, h, d]);
+    e2.copyTextureToBuffer({ texture: O[id], mipLevel: mip, origin, aspect: 'stencil-only' }, { buffer: sbuf, bytesPerRow: spad, rowsPerImage: h }, [w, h, d]);
+    queue.submit([e2.finish()]);
+    await mapOrLost(contexts[ctx], dbuf);
+    await mapOrLost(contexts[ctx], sbuf);
+    const ds = new Uint8Array(dbuf.getMappedRange()), ss = new Uint8Array(sbuf.getMappedRange());
+    const res = new Uint8Array(8 * w * h * d);
+    for (let r = 0; r < h * d; r++) for (let x = 0; x < w; x++) {
+      const o = (r * w + x) * 8;
+      res.set(ds.subarray(r * dpad + x * 4, r * dpad + x * 4 + 4), o);
+      res[o + 4] = ss[r * spad + x];
+    }
+    dbuf.unmap(); dbuf.destroy(); sbuf.unmap(); sbuf.destroy();
+    return stash(res);
+  }
   const row = w * bpt, padded = (row + 255) & ~255;
   const buf = device.createBuffer({ size: padded * h * d, usage: 8 | 1 });
   const e = device.createCommandEncoder();

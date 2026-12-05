@@ -141,4 +141,34 @@ public sealed partial class WebBackendTests
         await bs.ReadAsync(sum);
         Assert.Equal(new uint[] { 11, 22, 33, 44 }, sum);
     }
+
+    [Fact]
+    public async Task AnObjectDisposedWhileTwoEncodersAreOpenSurvivesUntilBothAreSubmitted()
+    {
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        var kernel = AddUintKernel(d);
+        using var ba = d.CreateBuffer<uint>([1u, 2, 3, 4]);
+        using var bb = d.CreateBuffer<uint>([10u, 20, 30, 40]);
+        using var bs = d.CreateBuffer<uint>(4);
+        var group = kernel.CreateBindGroup(d, 0, [BindGroupEntry.ForBuffer(0, ba.Buffer), BindGroupEntry.ForBuffer(1, bb.Buffer), BindGroupEntry.ForBuffer(2, bs.Buffer)]);
+
+        // Encoder A records a dispatch with the kernel and its group, both are disposed, and encoder B is submitted before A. The
+        // browser fails A's submission if the pipeline was destroyed when B went in.
+        var a = d.BeginCommands();
+        var pass = a.BeginComputePass();
+        pass.SetPipeline(kernel.Pipeline);
+        pass.SetBindGroup(0, group);
+        pass.SetPushConstants(0, BitConverter.GetBytes(4u));
+        pass.Dispatch(1);
+        pass.EndPass();
+        group.Dispose();
+        kernel.Dispose();
+        var b = d.BeginCommands();
+        d.Submit(b);
+        d.Submit(a);
+        var sum = new uint[4];
+        await bs.ReadAsync(sum);
+        Assert.Equal(new uint[] { 11, 22, 33, 44 }, sum);
+    }
 }

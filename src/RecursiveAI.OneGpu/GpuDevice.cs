@@ -58,13 +58,16 @@ public abstract partial class GpuDevice : IDisposable
 
     /// <summary>Creates a buffer. Contents are undefined until written with <see cref="WriteBuffer"/>.</summary>
     /// <param name="desc">Size and allowed uses.</param>
+    /// <exception cref="ArgumentException">The usage is <see cref="BufferUsage.None"/>; a buffer needs at least one use.</exception>
     /// <exception cref="GpuOutOfMemoryException">The device has no memory left.</exception>
     public abstract GpuBuffer CreateBuffer(in BufferDesc desc);
 
     /// <summary>Creates a texture. Contents are undefined until written (<see cref="WriteTexture(GpuTexture, uint, uint, ReadOnlySpan{byte})"/>) or rendered into.</summary>
     /// <param name="desc">Size, format, mip levels and allowed uses.</param>
     /// <exception cref="GpuOutOfMemoryException">The device has no memory left.</exception>
-    /// <exception cref="GpuUnsupportedException">The format or usage is not supported by this device.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The format is <see cref="GpuFormat.Undefined"/> or not a defined format, a size, mip, layer count is zero, or the sample count is not 1, 2, 4 or 8.</exception>
+    /// <exception cref="ArgumentException">The usage is <see cref="TextureUsage.None"/> (a texture nothing can use), or the shape is inconsistent.</exception>
+    /// <exception cref="GpuUnsupportedException">The format or usage is not supported by this device: <see cref="TextureUsage.Storage"/> with an sRGB, packed 11/11/10 float or depth format (on every backend), a sample count the device does not list for the format and usages, or a size over the device's limits.</exception>
     public abstract GpuTexture CreateTexture(in TextureDesc desc);
 
     /// <summary>Creates a sampler: how a shader filters and wraps texture reads.</summary>
@@ -239,8 +242,10 @@ public abstract partial class GpuDevice : IDisposable
     /// </summary>
     /// <remarks>
     /// A message reaches only the device it concerns, so devices alive at the same time do not see each other's. Call it again after
-    /// <see cref="Dispose"/> to read what destroying the device reported: the Vulkan layer lists objects that were never disposed (leaks)
-    /// there, and the Metal backend reports buffers still alive. A tool that wants to know it is leak-free checks that list is empty.
+    /// <see cref="Dispose"/> to read what destroying the device reported. An object that was never disposed is destroyed with the device (so
+    /// its memory comes back) and the device lists it there: one "leak" message per object on Vulkan, naming its kind and label, and on Metal one per buffer (Metal tracks no other kind).
+    /// Vulkan reports only while validation is on; Metal always reports buffers. A device that was lost (<see cref="IsLost"/>) reports no leaks: its objects are destroyed silently. A tool that wants to know it is leak-free checks that
+    /// list is empty.
     /// </remarks>
     public abstract string[] TakeValidationMessages();
 

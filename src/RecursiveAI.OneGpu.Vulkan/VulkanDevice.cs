@@ -225,6 +225,8 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             pNext = &e13,
             shaderFloat16 = f12.shaderFloat16,
             shaderInt8 = f12.shaderInt8,
+            shaderBufferInt64Atomics = f12.shaderBufferInt64Atomics,
+            shaderSharedInt64Atomics = f12.shaderSharedInt64Atomics,
             storageBuffer8BitAccess = f12.storageBuffer8BitAccess,
             uniformAndStorageBuffer8BitAccess = f12.uniformAndStorageBuffer8BitAccess,
             timelineSemaphore = 1,
@@ -345,6 +347,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             && props.limits.timestampPeriod > 0;
         _timestampMask = timestamps && qProps[QueueFamily].timestampValidBits < 64 ? (1UL << (int)qProps[QueueFamily].timestampValidBits) - 1 : ulong.MaxValue;
         var counts = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+        _colorTargetCounts = props.limits.framebufferColorSampleCounts;
+        _depthTargetCounts = props.limits.framebufferDepthSampleCounts;
+        _sampledColorCounts = props.limits.sampledImageColorSampleCounts;
+        _sampledDepthCounts = props.limits.sampledImageDepthSampleCounts;
+        _storageCounts = props.limits.storageImageSampleCounts;
         var maxSamples = (counts & VkSampleCountFlagBits._8) != 0 ? 8u : (counts & VkSampleCountFlagBits._4) != 0 ? 4u : (counts & VkSampleCountFlagBits._2) != 0 ? 2u : 1u;
         _caps = new GpuCapabilities(
             timestamps,
@@ -365,6 +372,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             Int8 = e12.shaderInt8 != 0,
             Int16 = e2.features.shaderInt16 != 0,
             Int64 = e2.features.shaderInt64 != 0,
+            Int64Atomics = e12.shaderBufferInt64Atomics != 0 || e12.shaderSharedInt64Atomics != 0,
             Float64 = e2.features.shaderFloat64 != 0,
             StorageBuffer16 = e11.storageBuffer16BitAccess != 0,
             UniformAndStorageBuffer16 = e11.uniformAndStorageBuffer16BitAccess != 0,
@@ -411,6 +419,10 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
             // Vulkan 1.3, "Lost Device": any command may report it; the device stays lost and every later call fails the same way.
             VkResult.ErrorDeviceLost => MarkLost(new GpuDeviceLostException($"{call}: the driver reported the device lost on {_adapter.Name}", call, GpuDeviceLostReason.Reported)),
+
+            // Vulkan 1.3, Window System Integration: any call that touches the surface (capabilities, formats, acquire, present) may report that
+            // the window is gone.
+            VkResult.ErrorSurfaceLost => new GpuSurfaceLostException(),
             _ => new GpuException($"{call} failed on {_adapter.Name}: {r}"),
         };
     }
@@ -493,7 +505,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     // ---- deferred destruction and submission ----
 
-    /// <summary>Queues an object for destruction once every submission made so far (and the next one) has finished.</summary>
+    /// <summary>
+    /// Queues an object for destruction once the GPU has finished every submission that might use it. A command encoder that is open
+    /// (begun, not yet submitted) may have recorded a use of the object, and it can be submitted after another encoder, so the object waits
+    /// for the submission of every encoder that is open now; with none open, the next submission is the latest that can use it.
+    /// </summary>
     internal void Retire(IRetirable item)
     {
         if (IsDeviceDisposed)
@@ -502,7 +518,48 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             return;
         }
 
-        _retired.Add((_serial + 1, item));
+        if (_openEncoders.Count == 0)
+        {
+            _retired.Add((_serial + 1, item));
+            return;
+        }
+
+        _awaitingEncoders.Add(new AwaitingEncoders(item, [.. _openEncoders], _serial + 1));
+    }
+
+    sealed class AwaitingEncoders(IRetirable item, List<VulkanEncoder> waiting, ulong serial)
+    {
+        public readonly IRetirable Item = item;
+        public readonly List<VulkanEncoder> Waiting = waiting;
+        public ulong Serial = serial;
+    }
+
+    // Encoders handed out by BeginCommands and not yet submitted, except the internal upload encoder (its commands go with the next submission).
+    readonly List<VulkanEncoder> _openEncoders = new(8);
+    readonly List<AwaitingEncoders> _awaitingEncoders = new(8);
+
+    /// <summary>Called when <paramref name="enc"/> was submitted as <paramref name="serial"/>: objects that waited for it move on to the retire queue once no open encoder is left to wait for.</summary>
+    void EncoderSubmitted(VulkanEncoder enc, ulong serial)
+    {
+        _openEncoders.Remove(enc);
+        for (var i = 0; i < _awaitingEncoders.Count;)
+        {
+            var a = _awaitingEncoders[i];
+            if (a.Waiting.Remove(enc))
+            {
+                a.Serial = Math.Max(a.Serial, serial);
+            }
+
+            if (a.Waiting.Count == 0)
+            {
+                _retired.Add((a.Serial, a.Item));
+                _awaitingEncoders.RemoveAt(i);
+            }
+            else
+            {
+                i++;
+            }
+        }
     }
 
     readonly object _childrenLock = new();
@@ -531,6 +588,20 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         }
     }
 
+    static string DescribeKind(GpuObject o) => o switch
+    {
+        GpuBuffer => "buffer",
+        GpuTexture => "texture",
+        GpuSampler => "sampler",
+        GpuShader => "shader",
+        GpuPipelineLayout => "pipeline layout",
+        GpuBindGroup => "bind group",
+        GpuGraphicsPipeline => "graphics pipeline",
+        GpuComputePipeline => "compute pipeline",
+        GpuTimestampSet => "timestamp set",
+        _ => "object",
+    };
+
     /// <summary>Destroys every object the caller never disposed. Runs only once the GPU is idle, before the device goes.</summary>
     void DestroyRemainingChildren()
     {
@@ -538,6 +609,14 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         {
             foreach (var item in _children)
             {
+                // An object whose Dispose was called is only waiting for the GPU; one still undisposed is a leak, which the layer would have
+                // reported at vkDestroyDevice if we had left it there. Say so on this device's own message list. A lost device is torn down
+                // silently: its owner is already handling the loss, and objects it could not dispose are expected.
+                if (_sink is not null && !IsLost && item is GpuObject { IsDisposed: false } leaked)
+                {
+                    _sink.Add($"leak: {DescribeKind(leaked)}{(leaked.Label is { Length: > 0 } l ? $" \"{l}\"" : "")} was never disposed; it was destroyed when the device was disposed");
+                }
+
                 item.DestroyNow();
             }
 
@@ -696,7 +775,9 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     {
         ThrowIfLost();
         Poll();
-        return _freeEncoders.Count > 0 ? _freeEncoders.Pop() : NewEncoder();
+        var enc = _freeEncoders.Count > 0 ? _freeEncoders.Pop() : NewEncoder();
+        _openEncoders.Add(enc);
+        return enc;
     }
 
     VulkanEncoder NewEncoder()
@@ -706,7 +787,19 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         return encoder;
     }
 
-    internal VulkanEncoder UploadEncoder => _upload ??= (VulkanEncoder)BeginCommands();
+    internal VulkanEncoder UploadEncoder
+    {
+        get
+        {
+            if (_upload is null)
+            {
+                _upload = (VulkanEncoder)BeginCommands();
+                _openEncoders.Remove(_upload);
+            }
+
+            return _upload;
+        }
+    }
 
     internal void RegisterAcquire(VulkanSwapchain sc) => _acquired.Add(sc);
 
@@ -761,6 +854,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         }
 
         var serial = ++_serial;
+        EncoderSubmitted(enc, serial);
         const int MaxSwap = 8;
         var waits = stackalloc VkSemaphoreSubmitInfo[MaxSwap];
         var signals = stackalloc VkSemaphoreSubmitInfo[MaxSwap + 1];
@@ -877,6 +971,12 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     {
         if (size > StagingChunkBytes)
         {
+            var bits = 64 - (int)ulong.LeadingZeroCount(Math.Max(size, 65536) - 1);
+            if ((_stagingFree[bits]?.Count ?? 0) == 0)
+            {
+                MakeStagingRoom(1UL << bits);
+            }
+
             var big = AcquireStaging(size, false);
             _stagingPending.Add(big);
             buffer = big.Buffer;
@@ -910,9 +1010,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         {
             if (_chunkCount < StagingChunkLimit)
             {
+                MakeStagingRoom(StagingChunkBytes);
+
                 // The first chunk comes with the rest of a steady program's rotation, so no later frame has to make one.
                 var target = Math.Min(StagingChunkLimit, Math.Max(_chunkCount + 1, 1 + StagingKeepFree));
-                while (_chunkCount < target)
+                while (_chunkCount < target && (_chunksFree.Count == 0 || _stagingBytes + StagingChunkBytes <= StagingBudgetBytes))
                 {
                     _chunkCount++;
                     var made = CreateStaging(StagingChunkBytes, -1, false);
@@ -938,6 +1040,68 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         _chunkCur = chunk;
         _chunksActive.Add(chunk);
         return chunk;
+    }
+
+    // Keeps StagingBytes within the budget: gives back idle pooled staging memory and, when that is not enough, waits for the GPU to finish the
+    // oldest upload staging it is still reading, rather than growing. Returns when `need` more bytes fit, or when nothing is left to give back or
+    // wait for (one upload larger than the budget, or memory held by the copies being recorded right now).
+    void MakeStagingRoom(ulong need)
+    {
+        while (_stagingBytes + need > StagingBudgetBytes)
+        {
+            Poll();
+            if (_stagingBytes + need <= StagingBudgetBytes || ReleaseIdleStaging())
+            {
+                continue;
+            }
+
+            var serial = 0UL;
+            if (_stagingBusy.Count > 0)
+            {
+                serial = _stagingBusy[0].Serial;
+            }
+
+            if (_chunksBusy.Count > 0 && (serial == 0 || _chunksBusy[0].Serial < serial))
+            {
+                serial = _chunksBusy[0].Serial;
+            }
+
+            if (serial != 0)
+            {
+                WaitSerial(serial);
+            }
+            else if (_stagingPending.Count > 0 || _chunksActive.Count > (_chunkCur is null ? 0 : 1))
+            {
+                Submit(BeginCommands());
+            }
+            else
+            {
+                return;
+            }
+        }
+    }
+
+    bool ReleaseIdleStaging()
+    {
+        var any = false;
+        foreach (var stack in _stagingFree)
+        {
+            while (stack is { Count: > 0 })
+            {
+                DestroyStaging(stack.Pop());
+                any = true;
+            }
+        }
+
+        foreach (var c in _chunksFree)
+        {
+            DestroyStaging(c);
+            _chunkCount--;
+            any = true;
+        }
+
+        _chunksFree.Clear();
+        return any;
     }
 
     // Gives back chunks and pooled buffers that nothing has used for a while, keeping enough free chunks for one per submission the GPU may still be running: a steady program rotates through the chunk being filled and those the GPU is still reading, and must not create one now and then.
@@ -1080,6 +1244,16 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             throw new ArgumentException($"expected {expected} bytes of tightly packed texel rows for a {region.Width}x{region.Height}x{region.Depth} region, got {data.Length}", nameof(data));
         }
 
+        if (t.Format == GpuFormat.Depth32FloatStencil8)
+        {
+            // Depth and stencil are separate copies: planar staging, 5 of every 8 bytes.
+            var planar = expected / 8 * 5;
+            AcquireUpload(planar, out var dsStaging, out var dsAt, out var dsMapped);
+            DepthStencilLayout.Split(data, new Span<byte>(dsMapped, (int)planar));
+            UploadEncoder.CopyRawToTexture(dsStaging, dsAt, t, region);
+            return;
+        }
+
         AcquireUpload(expected, out var staging, out var at, out var mapped);
         data.CopyTo(new Span<byte>(mapped, data.Length));
         UploadEncoder.CopyRawToTexture(staging, at, t, region);
@@ -1134,17 +1308,31 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         var st = AcquireStaging(expected, true);
         var enc = (VulkanEncoder)BeginCommands();
         enc.CopyTextureToRaw(t, mipLevel, layer, st.Buffer);
-        FinishReadback(enc, st, destination);
+        FinishReadback(enc, st, destination, t.Format == GpuFormat.Depth32FloatStencil8);
     }
 
-    void FinishReadback(VulkanEncoder enc, Staging st, Span<byte> destination)
+    void FinishReadback(VulkanEncoder enc, Staging st, Span<byte> destination, bool depthStencil = false)
     {
-        Submit(enc);
-        WaitSerial(_serial);
+        try
+        {
+            Submit(enc);
+            WaitSerial(_serial);
 
-        WaitPresentsAndLayers();
-        new ReadOnlySpan<byte>(st.Alloc.Mapped, destination.Length).CopyTo(destination);
-        ReleaseStaging(st);
+            WaitPresentsAndLayers();
+            if (depthStencil)
+            {
+                DepthStencilLayout.Join(new ReadOnlySpan<byte>(st.Alloc.Mapped, destination.Length / 8 * 5), destination);
+            }
+            else
+            {
+                new ReadOnlySpan<byte>(st.Alloc.Mapped, destination.Length).CopyTo(destination);
+            }
+        }
+        finally
+        {
+            // Also when the submission or the wait fails (a lost device): the staging memory goes back to the pool, which teardown frees.
+            ReleaseStaging(st);
+        }
     }
 
     // ---- teardown ----
@@ -1394,6 +1582,10 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     GpuCapabilities _caps;
     bool _multiDraw;
     bool _cubeArrays;
+
+    // Sample counts the device lists in its limits per use. Counts need not be contiguous (lavapipe lists 1 and 4 but not 2), so the
+    // largest supported count says nothing about the smaller ones.
+    VkSampleCountFlagBits _colorTargetCounts, _depthTargetCounts, _sampledColorCounts, _sampledDepthCounts, _storageCounts;
     float _timestampPeriod;
     ulong _timestampMask;
     uint _maxPushConstants;

@@ -222,8 +222,9 @@ internal sealed class WebGraphicsPipeline : GpuGraphicsPipeline, IWebGpuObject
     private readonly WebGpuDevice _device;
     private bool _disposed;
 
-    public WebGraphicsPipeline(WebGpuDevice device, int id, WebPipelineLayout layout)
+    public WebGraphicsPipeline(WebGpuDevice device, int id, WebPipelineLayout layout, string? label)
     {
+        Label = label;
         Layout = layout;
         _device = device;
         Id = id;
@@ -248,8 +249,9 @@ internal sealed class WebComputePipeline : GpuComputePipeline, IWebGpuObject
     private readonly WebGpuDevice _device;
     private bool _disposed;
 
-    public WebComputePipeline(WebGpuDevice device, int id, WebPipelineLayout layout)
+    public WebComputePipeline(WebGpuDevice device, int id, WebPipelineLayout layout, string? label)
     {
+        Label = label;
         Layout = layout;
         _device = device;
         Id = id;

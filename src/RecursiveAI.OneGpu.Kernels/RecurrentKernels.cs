@@ -19,7 +19,7 @@ namespace RecursiveAI.OneGpu.Kernels;
 /// times slower than the pass per step on an Apple M2 and an RTX 4070 (one compute unit reads every step's weights), so the step is the unit of dispatch.
 /// </para>
 /// <para>
-/// The order of arithmetic is fixed by the shapes: the input projection is the matrix product of <see cref="Gemm"/> (its order for the mode this family was created for),
+/// The order of arithmetic is fixed by the shapes: the input projection is the matrix product of <see cref="Gemm"/> (float32: the deterministic order in both modes; half precision: the order of the mode this family was created for),
 /// each recurrent dot product sums k in strides of 8 lanes in increasing order and then a halving tree, and the gate arithmetic is ONNX's
 /// <c>((xw + rec) + Wb) + Rb</c> followed by the peephole terms, the clip and the activation. There are no atomics and no subgroup arithmetic, so one variant serves
 /// both <see cref="GpuKernelMode"/> values and results are bit-identical from run to run on one device and driver. (Which instructions a compiler fuses into multiply-adds
@@ -442,7 +442,9 @@ public sealed class RecurrentKernels : IDisposable
         return kinds;
     }
 
-    Gemm Projection(bool half) => _gemm[half ? 1 : 0] ??= new Gemm(_device, half ? GemmElementType.F16 : GemmElementType.F32, _mode, _gemmOptions, _maxBindGroups);
+    // Float32 uses the deterministic product in both modes, so one family gives one set of bits whatever the mode (Metal's fast float32 product runs on matrix
+    // hardware, whose sums are ordered differently). Halves keep the mode's product: their fast one is the matrix-hardware kernel.
+    Gemm Projection(bool half) => _gemm[half ? 1 : 0] ??= new Gemm(_device, half ? GemmElementType.F16 : GemmElementType.F32, half ? _mode : GpuKernelMode.Deterministic, _gemmOptions, _maxBindGroups);
 
     KernelPipeline InitPipeline(bool half)
     {

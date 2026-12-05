@@ -351,6 +351,9 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
         public ulong DestinationOffset;
         public ulong Size;
         public bool IsTexture;
+
+        /// <summary>The destination is Depth32FloatStencil8: Metal rejects a plain blit into it, so each aspect is copied by name, from planar staging (depth, then stencil).</summary>
+        public bool DepthStencil;
         public uint Mip, Layer, X, Y, Z, Width, Height, Depth;
         public nuint BytesPerRow, BytesPerImage;
     }
@@ -439,9 +442,21 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
         }
 
         using var pool = new Pool();
+        nint source;
+        if (t.Format == GpuFormat.Depth32FloatStencil8)
+        {
+            var planar = new byte[expected / 8 * 5];
+            DepthStencilLayout.Split(data, planar);
+            source = NewStaging(planar);
+        }
+        else
+        {
+            source = NewStaging(data);
+        }
+
         _uploads.Add(new PendingUpload
         {
-            Source = NewStaging(data),
+            Source = source,
             Destination = Objc.objc_retain(t.Handle),
             IsTexture = true,
             Size = expected,
@@ -455,6 +470,7 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             Depth = region.Depth,
             BytesPerRow = (nuint)(region.Width * bpt),
             BytesPerImage = (nuint)((ulong)region.Width * region.Height * bpt),
+            DepthStencil = t.Format == GpuFormat.Depth32FloatStencil8,
         });
     }
 
@@ -482,6 +498,17 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             if (!u.IsTexture)
             {
                 Msg.Void(blit, Sel.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size_, u.Source, (nuint)0, u.Destination, (nuint)u.DestinationOffset, (nuint)u.Size);
+            }
+            else if (u.DepthStencil)
+            {
+                // BytesPerRow/Image are for 8-byte texels; the depth plane has 4-byte and the stencil plane 1-byte texels.
+                var texels = (ulong)u.Width * u.Height * u.Depth;
+                Msg.Void(blit, Sel.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options_,
+                    u.Source, (nuint)0, u.BytesPerRow / 2, u.BytesPerImage / 2, new MTLSize(u.Width, u.Height, u.Depth),
+                    u.Destination, (nuint)u.Layer, (nuint)u.Mip, new MTLOrigin(u.X, u.Y, u.Z), MT.BlitDepthFromDepthStencil);
+                Msg.Void(blit, Sel.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options_,
+                    u.Source, (nuint)DepthStencilLayout.DepthBytes(texels), u.BytesPerRow / 8, u.BytesPerImage / 8, new MTLSize(u.Width, u.Height, u.Depth),
+                    u.Destination, (nuint)u.Layer, (nuint)u.Mip, new MTLOrigin(u.X, u.Y, u.Z), MT.BlitStencilFromDepthStencil);
             }
             else
             {
@@ -558,10 +585,10 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
         var blit = Msg.Obj(cb, Sel.blitCommandEncoder);
         MetalEncoder.EncodeTextureToBuffer(blit, t, mipLevel, layer, staging, 0);
         Msg.Void(blit, Sel.endEncoding);
-        FinishReadback(cb, staging, destination);
+        FinishReadback(cb, staging, destination, t.Format == GpuFormat.Depth32FloatStencil8);
     }
 
-    void FinishReadback(nint cb, nint staging, Span<byte> destination)
+    void FinishReadback(nint cb, nint staging, Span<byte> destination, bool depthStencil = false)
     {
         // Everything submitted earlier runs first (one queue), so waiting for this buffer waits for it all.
         Commit(cb, frame: false);
@@ -576,7 +603,16 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             ThrowFailure();
         }
 
-        new ReadOnlySpan<byte>((void*)Msg.Obj(staging, Sel.contents), destination.Length).CopyTo(destination);
+        var contents = (void*)Msg.Obj(staging, Sel.contents);
+        if (depthStencil)
+        {
+            DepthStencilLayout.Join(new ReadOnlySpan<byte>(contents, destination.Length / 8 * 5), destination);
+        }
+        else
+        {
+            new ReadOnlySpan<byte>(contents, destination.Length).CopyTo(destination);
+        }
+
         Objc.objc_release(staging);
     }
 
@@ -618,10 +654,14 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
         }
 
         // Metal has no leak report of its own; buffers are the one resource this backend tallies, so a buffer nobody disposed shows up here.
+        // One line per buffer, the same shape as the Vulkan device's: what was not disposed when the device was.
         var leaked = Volatile.Read(ref _liveBuffers);
-        if (leaked > 0)
+        if (leaked > 0 && !IsLost)
         {
-            _messages.Add($"device disposed while {leaked} buffer(s) ({Interlocked.Read(ref _liveBufferBytes)} bytes) were still alive");
+            foreach (var b in LiveBuffers)
+            {
+                _messages.Add($"leak: buffer{(b.Label is { Length: > 0 } l ? $" \"{l}\"" : "")} ({b.Size} bytes) was not disposed before its device was");
+            }
         }
 
         _disposed = true;

@@ -17,14 +17,21 @@ internal sealed unsafe partial class MetalDevice
 
     // ---- memory tally ----
 
-    internal void BufferCreated(ulong size)
+    // Buffers not yet released, so a device disposed with some left can name them.
+    readonly ConcurrentDictionary<MetalBuffer, byte> _liveSet = new();
+
+    internal IEnumerable<MetalBuffer> LiveBuffers => _liveSet.Keys;
+
+    internal void BufferCreated(MetalBuffer buffer, ulong size)
     {
+        _liveSet[buffer] = 0;
         Interlocked.Add(ref _liveBufferBytes, (long)size);
         Interlocked.Increment(ref _liveBuffers);
     }
 
-    internal void BufferReleased(ulong size)
+    internal void BufferReleased(MetalBuffer buffer, ulong size)
     {
+        _liveSet.TryRemove(buffer, out _);
         Interlocked.Add(ref _liveBufferBytes, -(long)size);
         Interlocked.Decrement(ref _liveBuffers);
     }
