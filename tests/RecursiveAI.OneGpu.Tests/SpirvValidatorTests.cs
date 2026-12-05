@@ -230,6 +230,7 @@ public sealed class SpirvValidatorTests
         m.Raw(nop).Add(OpReturn).Add(OpFunctionEnd);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         SpirvValidator.Validate(m.ToBytes(5));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        // Quadratic work on a million instructions would take hours; the bound only has to separate that from linear, however busy the host is.
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
 }

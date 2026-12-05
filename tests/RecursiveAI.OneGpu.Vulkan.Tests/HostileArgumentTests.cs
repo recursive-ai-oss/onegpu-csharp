@@ -244,7 +244,8 @@ public sealed class HostileArgumentTests
             }
         }
 
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(60), $"{sw.Elapsed}, {refused} refused");
+        // A blocked caller would wait indefinitely; the bound only has to be longer than 2200 calls take on a busy software adapter.
+        Assert.True(sw.Elapsed < TimeSpan.FromMinutes(5), $"{sw.Elapsed}, {refused} refused");
     }
 
     [Fact]

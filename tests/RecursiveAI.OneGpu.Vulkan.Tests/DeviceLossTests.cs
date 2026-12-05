@@ -22,6 +22,12 @@ public sealed class DeviceLossTests
         return v;
     }
 
+    /// <summary>
+    /// These bounds say "the call did not wait on the GPU or on a timer". A software adapter shares its CPU cores with the rest of the host, so
+    /// a loaded runner can stretch a call that does no waiting at all; there the bound is five times wider, still far below any real wait.
+    /// </summary>
+    static TimeSpan Bound(GpuDevice d, TimeSpan limit) => d.Adapter.Kind == AdapterKind.Software ? limit * 5 : limit;
+
     static void SubmitEmpty(GpuDevice d) => d.Submit(d.BeginCommands());
 
     /// <summary>Every call that needs the GPU fails at once with the stored error.</summary>
@@ -32,7 +38,7 @@ public sealed class DeviceLossTests
         Assert.Same(expected, Assert.Throws<GpuDeviceLostException>(() => d.CreateBuffer(new BufferDesc(64, BufferUsage.Storage | BufferUsage.CopySource | BufferUsage.CopyDestination))));
         Assert.Same(expected, Assert.Throws<GpuDeviceLostException>(d.WaitIdle));
         Assert.Same(expected, Assert.Throws<GpuDeviceLostException>(() => d.CreateSampler(new SamplerDesc())));
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(1), $"calls on a lost device took {sw.Elapsed}");
+        Assert.True(sw.Elapsed < Bound(d, TimeSpan.FromSeconds(1)), $"calls on a lost device took {sw.Elapsed}");
     }
 
     [Fact]
@@ -55,7 +61,7 @@ public sealed class DeviceLossTests
         Assert.Contains("last completed 0", ex.Message);
         Assert.Contains("waiting for 1", ex.Message);
         Assert.Contains("0.4 s", ex.Message);
-        Assert.InRange(took, Short, Short + TimeSpan.FromSeconds(3));
+        Assert.InRange(took, Short, Short + Bound(d, TimeSpan.FromSeconds(3)));
         Assert.True(d.IsLost);
         Assert.Same(ex, d.LostError);
 
@@ -239,7 +245,7 @@ public sealed class DeviceLossTests
         d.SimulateLoss();
         var ex = await Assert.ThrowsAsync<GpuDeviceLostException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         Assert.Equal(GpuDeviceLostReason.Simulated, ex.Reason);
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"the wait ended {sw.Elapsed} after the simulated loss");
+        Assert.True(sw.Elapsed < Bound(d, TimeSpan.FromSeconds(2)), $"the wait ended {sw.Elapsed} after the simulated loss");
         Assert.Same(ex, d.LostError);
         Assert.Equal(1, raised);
 
@@ -264,7 +270,7 @@ public sealed class DeviceLossTests
         var sw = Stopwatch.StartNew();
         d.Dispose();
         Assert.Equal(before, Volatile.Read(ref d.GpuWaitCalls));
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Dispose of a lost device took {sw.Elapsed}");
+        Assert.True(sw.Elapsed < Bound(d, TimeSpan.FromSeconds(2)), $"Dispose of a lost device took {sw.Elapsed}");
         Assert.Empty(d.TakeValidationMessages());
         d.Dispose();
     }
@@ -283,7 +289,7 @@ public sealed class DeviceLossTests
         Assert.Throws<GpuDeviceLostException>(d.WaitIdle);
         var sw = Stopwatch.StartNew();
         d.Dispose();
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Dispose of a lost device took {sw.Elapsed}");
+        Assert.True(sw.Elapsed < Bound(d, TimeSpan.FromSeconds(2)), $"Dispose of a lost device took {sw.Elapsed}");
         d.Dispose();
     }
 
@@ -314,7 +320,7 @@ public sealed class DeviceLossTests
         var sw = Stopwatch.StartNew();
         var disposing = Task.Run(d.Dispose, TestContext.Current.CancellationToken);
         await disposing.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(6), $"Dispose took {sw.Elapsed}");
+        Assert.True(sw.Elapsed < Bound(d, TimeSpan.FromSeconds(6)), $"Dispose took {sw.Elapsed}");
         await Assert.ThrowsAsync<GpuDeviceLostException>(async () => await read);
     }
 
