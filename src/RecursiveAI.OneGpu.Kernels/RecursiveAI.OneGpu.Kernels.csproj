@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>HLSL compute kernels for machine-learning inference on Vulkan, Metal and WebGPU: GEMM, attention, convolution and more.</Description>
+    <Description>The kernels machine-learning inference needs, for OneGpu's GPU compute in pure C# on Vulkan, Metal and browser WebGPU: GEMM, attention, convolution, recurrent layers, reductions, softmax, norms and more.</Description>
     <ImplicitUsings>enable</ImplicitUsings>
     <OneShaderNamespace>RecursiveAI.OneGpu.Kernels.Shaders</OneShaderNamespace>
     <EnableDefaultOneShaderItems>false</EnableDefaultOneShaderItems>

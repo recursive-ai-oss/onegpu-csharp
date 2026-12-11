@@ -1,6 +1,6 @@
 # RecursiveAI.OneGpu.Kernels
 
-HLSL compute kernels for machine-learning inference on Vulkan, Metal and WebGPU: GEMM, attention, convolution and more.
+The kernels machine-learning inference needs, for OneGpu's GPU compute in pure C# on Vulkan, Metal and browser WebGPU: GEMM, attention, convolution, recurrent layers, reductions, softmax, norms and more.
 
 Compute kernels written in HLSL and compiled at build time by `RecursiveAI.OneShader.Build` for Vulkan (SPIR-V), Metal and WebGPU. A
 family class (`Gemm`, `AttentionKernels`, `ConvKernels`, `ReduceKernels`, `SoftmaxKernels`, `NormKernels`, `ElementwiseKernels`,
@@ -15,6 +15,13 @@ using var gemm = new Gemm(device, GemmElementType.F32);
 gemm.Encode(encoder, new GemmProblem(m, n, k), a, b, c);
 ```
 
-Operations, tolerances and determinism rules per family are in the repository's `docs/`.
+Operations, tolerances and determinism rules per family are in the repository's [docs](https://github.com/recursive-ai-oss/onegpu-csharp/tree/main/docs).
 
-Part of [onegpu](https://github.com/recursive-ai-oss/onegpu-csharp). `MIT OR Apache-2.0`, © Recursive AI, LLC.
+## Install
+
+```sh
+dotnet add package RecursiveAI.OneGpu.Backends
+dotnet add package RecursiveAI.OneGpu.Kernels
+```
+
+The [README](https://github.com/recursive-ai-oss/onegpu-csharp#readme) has a complete example, the speed against ONNX Runtime and the documentation. `MIT OR Apache-2.0`, © Recursive AI, LLC.

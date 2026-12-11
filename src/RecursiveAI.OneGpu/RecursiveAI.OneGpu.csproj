@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Devices, buffers, compute pipelines and command encoders for .NET, on any backend.</Description>
+    <Description>GPU compute for .NET in pure C#, on Vulkan, Metal and browser WebGPU: devices, typed buffers, async readback, compute pipelines and command encoders, with no native binaries. Add RecursiveAI.OneGpu.Backends for the backends and RecursiveAI.OneGpu.Kernels for GEMM, attention, convolution and more.</Description>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 

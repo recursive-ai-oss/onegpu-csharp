@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Picks the onegpu backend for the platform: Metal on Apple, WebGPU in a browser, Vulkan elsewhere.</Description>
+    <Description>GPU compute for .NET in pure C#, on Vulkan, Metal and browser WebGPU: brings all three OneGpu backends and picks Metal on Apple, WebGPU in a browser and Vulkan elsewhere. No native binaries.</Description>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
