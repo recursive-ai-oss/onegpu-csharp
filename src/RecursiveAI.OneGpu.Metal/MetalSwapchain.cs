@@ -12,6 +12,7 @@ internal sealed unsafe class MetalSwapchain : GpuSwapchain
     readonly GpuFormat _format;
     readonly TextureUsage _usage;
     bool _disposed;
+    readonly int _images;
 
     // Drawable textures repeat (the layer cycles through a few), so their wrappers are kept and a steady-state frame allocates nothing.
     readonly List<MetalTexture> _wrappers = [];
@@ -23,6 +24,8 @@ internal sealed unsafe class MetalSwapchain : GpuSwapchain
             throw new ArgumentException("the surface has no CAMetalLayer", nameof(layer));
         }
 
+        GpuChecks.SwapchainImageCount(desc.ImageCount);
+        _images = desc.ImageCount == 0 ? 3 : desc.ImageCount;
         _dev = dev;
         _layer = Objc.objc_retain(layer);
         _width = desc.Width;
@@ -33,7 +36,7 @@ internal sealed unsafe class MetalSwapchain : GpuSwapchain
         Msg.Void(_layer, Sel.setPixelFormat_, MetalMap.Pixel(_format));
         // Readable, so a presented frame can be captured like any other target.
         Msg.Void(_layer, Sel.setFramebufferOnly_, (byte)0);
-        Msg.Void(_layer, Sel.setMaximumDrawableCount_, (nuint)3);
+        Msg.Void(_layer, Sel.setMaximumDrawableCount_, (nuint)_images);
         Msg.Void(_layer, Sel.setAllowsNextDrawableTimeout_, (byte)1);
         Msg.Void(_layer, Sel.setDisplaySyncEnabled_, desc.PresentMode == PresentMode.Immediate ? (byte)0 : (byte)1);
         Msg.Void(_layer, Sel.setDrawableSize_, new CGSize { Width = _width, Height = _height });
@@ -45,7 +48,7 @@ internal sealed unsafe class MetalSwapchain : GpuSwapchain
 
     public override GpuFormat Format => _format;
 
-    public override int ImageCount => 3;
+    public override int ImageCount => _images;
 
     public override void Resize(uint width, uint height)
     {

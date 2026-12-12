@@ -31,7 +31,10 @@ internal enum MemoryKind
 /// </summary>
 internal sealed unsafe class MemoryAllocator
 {
-    const ulong BlockSize = 64UL << 20;
+    // Shared blocks start small and double with each one a memory type needs, up to MaxBlockSize: a small app that only ever stages a few
+    // megabytes of uploads holds a few megabytes, not a 64 MB block per memory type (the driver keeps host-visible blocks resident).
+    const ulong FirstBlockSize = 4UL << 20;
+    const ulong MaxBlockSize = 64UL << 20;
     const ulong DedicatedThreshold = 16UL << 20;
 
     sealed class Block
@@ -41,6 +44,9 @@ internal sealed unsafe class MemoryAllocator
         public byte* Mapped;
         public List<(ulong Offset, ulong Size)> Free = [];
         public bool InUse;
+
+        /// <summary>Made for many resources (as opposed to one large resource), so it stays for reuse.</summary>
+        public bool Shared;
         public int EmptyChecks;
     }
 
@@ -146,7 +152,8 @@ internal sealed unsafe class MemoryAllocator
             }
         }
 
-        var blk = NewBlock(type, size < DedicatedThreshold ? BlockSize : size, host);
+        var shared = size < DedicatedThreshold;
+        var blk = NewBlock(type, shared ? Math.Max(NextBlockSize(pool), size) : size, host, shared);
         var slot = pool.FindIndex(b => !b.InUse);
         if (slot < 0)
         {
@@ -213,7 +220,18 @@ internal sealed unsafe class MemoryAllocator
         return false;
     }
 
-    Block NewBlock(uint type, ulong size, bool host)
+    static ulong NextBlockSize(List<Block> pool)
+    {
+        var live = 0;
+        foreach (var b in pool)
+        {
+            live += b.InUse && b.Shared ? 1 : 0;
+        }
+
+        return live >= 5 ? MaxBlockSize : Math.Min(FirstBlockSize << live, MaxBlockSize);
+    }
+
+    Block NewBlock(uint type, ulong size, bool host, bool shared)
     {
         var info = new VkMemoryAllocateInfo { allocationSize = size, memoryTypeIndex = type };
         VkDeviceMemory mem;
@@ -234,7 +252,7 @@ internal sealed unsafe class MemoryAllocator
         }
 
         ReservedBytes += size;
-        var blk = new Block { Memory = mem, Size = size, Mapped = mapped, InUse = true };
+        var blk = new Block { Memory = mem, Size = size, Mapped = mapped, InUse = true, Shared = shared };
         blk.Free.Add((0, size));
         return blk;
     }
@@ -265,7 +283,7 @@ internal sealed unsafe class MemoryAllocator
         }
 
         // A block made just for one large resource goes back to the driver when it empties; shared blocks stay for reuse.
-        if (blk.Size != BlockSize && list.Count == 1 && list[0].Size == blk.Size)
+        if (!blk.Shared && list.Count == 1 && list[0].Size == blk.Size)
         {
             _device.Fns.vkFreeMemory(_device.Handle, blk.Memory, null);
             ReservedBytes -= blk.Size;
@@ -290,7 +308,7 @@ internal sealed unsafe class MemoryAllocator
 
             foreach (var b in pool)
             {
-                if (!b.InUse || b.Size != BlockSize)
+                if (!b.InUse || !b.Shared)
                 {
                     continue;
                 }
@@ -312,6 +330,28 @@ internal sealed unsafe class MemoryAllocator
                 }
             }
         }
+    }
+
+    /// <summary>Returns every shared block that has nothing carved from it, at once, and reports how many bytes went back.</summary>
+    public ulong TrimAllEmpty()
+    {
+        ulong freed = 0;
+        foreach (var pool in _pools)
+        {
+            foreach (var b in pool)
+            {
+                if (b.InUse && b.Shared && b.Free.Count == 1 && b.Free[0].Size == b.Size)
+                {
+                    _device.Fns.vkFreeMemory(_device.Handle, b.Memory, null);
+                    ReservedBytes -= b.Size;
+                    freed += b.Size;
+                    b.InUse = false;
+                    b.Free.Clear();
+                }
+            }
+        }
+
+        return freed;
     }
 
     public void Destroy()

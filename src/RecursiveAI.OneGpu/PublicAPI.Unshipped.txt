@@ -1,4 +1,7 @@
 #nullable enable
+virtual RecursiveAI.OneGpu.GpuDevice.TrimMemory() -> void
+RecursiveAI.OneGpu.SwapchainDesc.ImageCount.get -> int
+RecursiveAI.OneGpu.SwapchainDesc.ImageCount.init -> void
 RecursiveAI.OneGpu.GpuDevice.IsLost.get -> bool
 RecursiveAI.OneGpu.GpuDevice.LostError.get -> RecursiveAI.OneGpu.GpuDeviceLostException?
 RecursiveAI.OneGpu.GpuDevice.Lost -> System.EventHandler<RecursiveAI.OneGpu.GpuDeviceLostEventArgs!>?

@@ -928,6 +928,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             _chunksActive.Add(_chunkCur);
         }
 
+        _chunkCurHasPendingCopies = false;
         if (++_submitCount % StagingTrimInterval == 0)
         {
             TrimStaging();
@@ -959,6 +960,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     const ulong StagingIdleSubmits = 64;
 
     Staging? _chunkCur;
+    bool _chunkCurHasPendingCopies;
     readonly List<Staging> _chunksActive = new(StagingChunkLimit);
     readonly List<(ulong Serial, Staging Chunk)> _chunksBusy = new(StagingChunkLimit);
     readonly List<Staging> _chunksFree = new(StagingChunkLimit);
@@ -992,6 +994,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         }
 
         offset = cur.Offset;
+        _chunkCurHasPendingCopies = true;
         cur.Offset = (offset + size + StagingAlignment - 1) / StagingAlignment * StagingAlignment;
         buffer = cur.Buffer;
         mapped = cur.Alloc.Mapped + offset;
@@ -1012,16 +1015,12 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             {
                 MakeStagingRoom(StagingChunkBytes);
 
-                // The first chunk comes with the rest of a steady program's rotation, so no later frame has to make one.
-                var target = Math.Min(StagingChunkLimit, Math.Max(_chunkCount + 1, 1 + StagingKeepFree));
-                while (_chunkCount < target && (_chunksFree.Count == 0 || _stagingBytes + StagingChunkBytes <= StagingBudgetBytes))
-                {
-                    _chunkCount++;
-                    var made = CreateStaging(StagingChunkBytes, -1, false);
-                    made.IdleSince = _submitCount;
-                    _chunksFree.Add(made);
-                }
-
+                // One chunk at a time: an app that stages a few kilobytes a frame holds one 4 MB chunk, not a whole rotation up front. A
+                // busier program grows to the rotation it needs in its first frames and keeps it (TrimStaging keeps StagingKeepFree free).
+                _chunkCount++;
+                var made = CreateStaging(StagingChunkBytes, -1, false);
+                made.IdleSince = _submitCount;
+                _chunksFree.Add(made);
                 break;
             }
 
@@ -1149,6 +1148,27 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         }
 
         _memory.TrimEmptyBlocks();
+    }
+
+    /// <inheritdoc />
+    public override void TrimMemory()
+    {
+        ThrowIfLost();
+
+        // Poll first so staging the GPU has finished with is back in the free pools. Chunks being filled, and anything a submission still
+        // reads, are not in them and stay.
+        // The chunk uploads are filling is kept between submissions; once everything written to it has been submitted it can wait for the
+        // GPU like a full one and go back too.
+        if (_chunkCur is { } cur && !_chunkCurHasPendingCopies)
+        {
+            _chunksActive.Remove(cur);
+            _chunksBusy.Add((_serial, cur));
+            _chunkCur = null;
+        }
+
+        Poll();
+        ReleaseIdleStaging();
+        _memory.TrimAllEmpty();
     }
 
     Staging AcquireStaging(ulong size, bool readback)
