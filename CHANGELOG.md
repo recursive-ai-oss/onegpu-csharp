@@ -2,6 +2,17 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `GpuDevice.TrimMemory()` gives idle memory back to the driver now: unused memory blocks and idle upload and readback staging (Vulkan; Metal and WebGPU leave memory to the system, so it does nothing there). An app that has gone idle submits nothing, so the device's own trimming, which runs as work is submitted, never ran; call this from the idle path. It does not wait for the GPU and is safe between frames.
+- `SwapchainDesc.ImageCount`: ask for 2 or 3 backbuffers (0, the default, keeps today's choice). An app that draws only when something changes needs 2, and each image costs width x height x 4 bytes. The surface's own limits win; `GpuSwapchain.ImageCount` reports what was made. Metal sets the layer's drawable count; a browser canvas always has 2.
+
+### Changed
+
+- Vulkan: device memory blocks start at 4 MB and double up to 64 MB per memory type (they were always 64 MB), and upload staging chunks are made one at a time instead of four at once. A small app now holds a few megabytes of host-visible memory where it held about 84 MB; a busy one grows to the same sizes as before.
+
 ## [1.2.0] - 2026-12-05
 
 ### Fixed

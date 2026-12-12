@@ -32,6 +32,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
 
     public VulkanSwapchain(VulkanDevice dev, in SurfaceSource source, in SwapchainDesc desc)
     {
+        GpuChecks.SwapchainImageCount(desc.ImageCount);
         _compositorRotates = source.Kind == SurfaceKind.Android;
         _dev = dev;
         _desc = desc;
@@ -265,7 +266,9 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
             throw new GpuUnsupportedException("the surface does not support rendering into and copying from its images");
         }
 
-        var count = Math.Max(caps.minImageCount + 1, 3u);
+        // An explicit 2 or 3 asks for that many, raised to the surface's minimum; the default keeps one more than the minimum and at least 3,
+        // so a driver that hands the app an image only after presenting another still has one to give.
+        var count = _desc.ImageCount != 0 ? Math.Max(caps.minImageCount, (uint)_desc.ImageCount) : Math.Max(caps.minImageCount + 1, 3u);
         if (caps.maxImageCount != 0)
         {
             count = Math.Min(count, caps.maxImageCount);

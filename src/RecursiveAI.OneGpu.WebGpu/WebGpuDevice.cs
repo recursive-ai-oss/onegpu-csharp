@@ -389,6 +389,7 @@ internal sealed class WebGpuDevice : GpuDevice
     public override GpuSwapchain CreateSwapchain(in SurfaceSource surface, in SwapchainDesc desc)
     {
         ThrowIfLost();
+        GpuChecks.SwapchainImageCount(desc.ImageCount);
         if (surface.Kind != SurfaceKind.Canvas || string.IsNullOrEmpty(surface.CanvasId))
         {
             throw new GpuUnsupportedException("The WebGPU backend draws to a canvas: use SurfaceSource.Canvas(id).");

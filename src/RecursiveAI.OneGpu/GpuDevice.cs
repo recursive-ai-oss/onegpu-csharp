@@ -56,6 +56,19 @@ public abstract partial class GpuDevice : IDisposable
     /// </summary>
     public virtual GpuMemoryStats MemoryStats => default;
 
+    /// <summary>
+    /// Gives memory the device holds but nothing is using back to the driver now: unused blocks of device memory and idle upload and
+    /// readback staging. An app that has gone idle submits nothing, so the device's own trimming (which runs as work is submitted) never
+    /// happens; call this from the idle path. It does not wait for the GPU: memory that submitted work still uses is released by a later
+    /// call, and it is safe to call between frames. Later allocations grow the pools again. Compare <see cref="MemoryStats"/> before and after.
+    /// Vulkan frees the device's blocks and staging; on Metal and in a browser the system owns the memory, so this does nothing.
+    /// Must be called from the thread that uses the device, like the other methods.
+    /// </summary>
+    /// <exception cref="GpuDeviceLostException">The device is lost.</exception>
+    public virtual void TrimMemory()
+    {
+    }
+
     /// <summary>Creates a buffer. Contents are undefined until written with <see cref="WriteBuffer"/>.</summary>
     /// <param name="desc">Size and allowed uses.</param>
     /// <exception cref="ArgumentException">The usage is <see cref="BufferUsage.None"/>; a buffer needs at least one use.</exception>

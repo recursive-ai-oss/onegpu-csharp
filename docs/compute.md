@@ -230,6 +230,13 @@ a write that would pass the budget waits for the GPU to finish earlier uploads i
 device's allocated size as reserved and the live buffers (count and bytes) as used; textures are not itemised. WebGPU keeps no tally and
 reports zeros.
 
+Vulkan's memory blocks start at 4 MB and double up to 64 MB per memory type, and upload staging is made one 4 MB chunk at a time, so a
+small app does not start with a 64 MB host-visible block the driver keeps resident. Empty blocks and idle staging are normally given back
+as work is submitted, which an idle app never does: `GpuDevice.TrimMemory()` gives them back at once. It frees only what nothing is using
+(memory that submitted work still reads goes on a later call), never waits for the GPU, and later allocations grow the pools again; on
+Metal and in a browser the system owns the memory and it does nothing. Call it from an idle path, and again after a one-off large
+readback. `SwapchainDesc.ImageCount` = 2 saves one window-sized image where the surface allows it.
+
 ## Devices and instances
 
 The Vulkan backend shares one instance per process (one more when validation is requested) and keeps it for the life of the process; each

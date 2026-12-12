@@ -6,6 +6,16 @@ namespace RecursiveAI.OneGpu;
 /// </summary>
 internal static class GpuChecks
 {
+    /// <summary>Checks a requested swapchain image count: 0 (backend's choice), 2 or 3.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">Any other value.</exception>
+    internal static void SwapchainImageCount(int count)
+    {
+        if (count is not (0 or 2 or 3))
+        {
+            throw new ArgumentOutOfRangeException(nameof(count), count, "SwapchainDesc.ImageCount must be 0 (default), 2 or 3");
+        }
+    }
+
     /// <summary>
     /// Checks that <c>[offset, offset + length)</c> lies inside <paramref name="size"/> bytes without computing <c>offset + length</c>, which
     /// can wrap past 2^64 for hostile values.

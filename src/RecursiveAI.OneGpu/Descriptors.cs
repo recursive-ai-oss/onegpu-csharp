@@ -447,6 +447,15 @@ public readonly record struct SwapchainDesc(uint Width, uint Height)
     /// <summary>Presentation pacing.</summary>
     public PresentMode PresentMode { get; init; }
 
+    /// <summary>
+    /// How many backbuffers to ask for: 0 (the default) keeps the backend's own choice (3 on Metal; on Vulkan 3, or one more than the surface's minimum when that is higher), 2 or 3 asks for that many.
+    /// Two is enough for an app that draws only when something changes and uses less memory (each image is width x height x 4 bytes).
+    /// The request is honoured within what the surface allows (Vulkan clamps it to the surface's minimum and maximum image counts; a browser
+    /// canvas always has 2); <see cref="GpuSwapchain.ImageCount"/> reports what was made. Any other value makes
+    /// <see cref="GpuDevice.CreateSwapchain"/> throw <see cref="ArgumentOutOfRangeException"/>.
+    /// </summary>
+    public int ImageCount { get; init; }
+
     /// <summary>Extra usage flags for the backbuffers besides <see cref="TextureUsage.RenderTarget"/> and <see cref="TextureUsage.CopySource"/>.</summary>
     public TextureUsage ExtraUsage { get; init; }
 }
