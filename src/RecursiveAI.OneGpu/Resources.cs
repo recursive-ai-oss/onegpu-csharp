@@ -119,7 +119,7 @@ public abstract class GpuComputePipeline : GpuObject
 
 /// <summary>
 /// Presents rendered images to a window. Per frame: <see cref="TryAcquire"/>, record and submit commands that render into the
-/// returned texture, then <see cref="Present"/>.
+/// returned texture, then <see cref="Present()"/>.
 /// </summary>
 public abstract class GpuSwapchain : GpuObject
 {
@@ -155,12 +155,36 @@ public abstract class GpuSwapchain : GpuObject
 
     /// <summary>
     /// Gets the next backbuffer to render into. Rebuilds the swapchain first when the window changed. The texture is valid until
-    /// <see cref="Present"/>, and the next command submission must render into it.
+    /// <see cref="Present()"/>, and the next command submission must render into it.
     /// </summary>
     public abstract AcquireStatus TryAcquire(out GpuTexture backbuffer);
 
     /// <summary>Queues the acquired backbuffer for display. The commands that rendered into it must already be submitted.</summary>
     public abstract void Present();
+
+    /// <summary>
+    /// How many presented frames ago the backbuffer from the last successful <see cref="TryAcquire"/> was presented, which is how old the
+    /// pixels it still holds are: 1 means it holds the previous frame, 2 the one before. 0 means the contents are unknown and the whole
+    /// frame must be drawn: the swapchain was just created or rebuilt, this image was never presented, the backend gives no guarantee
+    /// (Metal drawables and browser canvases are always 0), or <see cref="SwapchainDesc.PreserveContents"/> was not asked for.
+    /// A host that redraws only the pixels that changed since frame N must redraw the union of its own damage over the last age - 1 frames.
+    /// Not thread-safe: read it on the thread that acquires. Meaningful only between <see cref="TryAcquire"/> and <see cref="Present()"/>.
+    /// </summary>
+    public virtual int BufferAge => 0;
+
+    /// <summary>
+    /// True when <see cref="Present(ReadOnlySpan{GpuRect})"/> hands the damage to the presentation engine (Vulkan with
+    /// <c>VK_KHR_incremental_present</c> on the device). When false, damage is accepted and the whole image is presented.
+    /// </summary>
+    public virtual bool SupportsDamage => false;
+
+    /// <summary>
+    /// Like <see cref="Present()"/>, telling the presentation engine that only <paramref name="damage"/> differs from the frame it last
+    /// showed, so it can update less of the screen. The image itself must still hold the complete frame. Rectangles are in backbuffer pixels
+    /// and are clamped to the image; an empty span presents the whole image. Pixels outside the damage that differ from the last shown frame
+    /// may not appear, so pass everything that changed since the previous present.
+    /// </summary>
+    public virtual void Present(ReadOnlySpan<GpuRect> damage) => Present();
 }
 
 /// <summary>Records a sequence of copy, render and compute work, then is handed to <see cref="GpuDevice.Submit"/>. Encoders are reused after submission; do not touch one afterwards.</summary>
@@ -240,6 +264,18 @@ public abstract class GpuCommandEncoder
     /// may be multisampled. The source needs <see cref="TextureUsage.CopySource"/> and the destination <see cref="TextureUsage.CopyDestination"/>.
     /// </summary>
     public abstract void CopyTexture(GpuTexture source, GpuTexture destination);
+
+    /// <summary>
+    /// Copies a rectangle of mip level 0 to another place in the same texture, as if through a temporary: source and destination may overlap
+    /// (a scroll moves kept pixels this way). Works on a swapchain backbuffer created with <see cref="TextureUsage.CopyDestination"/> in
+    /// <see cref="SwapchainDesc.ExtraUsage"/>. The texture needs <see cref="TextureUsage.CopySource"/> and <see cref="TextureUsage.CopyDestination"/>
+    /// and must not be multisampled or a depth format. Both rectangles must lie inside the texture. Not available in browsers.
+    /// </summary>
+    /// <exception cref="ArgumentException">A usage is missing, or the texture is multisampled or depth.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A rectangle reaches outside the texture.</exception>
+    /// <exception cref="GpuUnsupportedException">The backend cannot copy within a texture.</exception>
+    public virtual void CopyTextureRegion(GpuTexture texture, GpuRect source, uint destinationX, uint destinationY) =>
+        throw new GpuUnsupportedException("this backend cannot copy within a texture");
 
     /// <summary>Fills mip levels 1 and up of every layer (and every slice of a volume) by repeatedly halving level 0 with linear filtering. Not for depth textures.</summary>
     public abstract void GenerateMips(GpuTexture texture);

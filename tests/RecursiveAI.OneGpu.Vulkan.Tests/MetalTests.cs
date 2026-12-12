@@ -41,11 +41,15 @@ public sealed class MetalTests
         var layer = MetalGpu.CreateDetachedLayer();
         try
         {
-            using var swapchain = d.CreateSwapchain(SurfaceSource.MetalLayer(layer), new SwapchainDesc(32, 16));
+            using var swapchain = d.CreateSwapchain(SurfaceSource.MetalLayer(layer), new SwapchainDesc(32, 16) { PreserveContents = true });
             Assert.Equal(GpuFormat.Bgra8Unorm, swapchain.Format);
+            Assert.False(swapchain.SupportsDamage);
             for (var frame = 0; frame < 4; frame++)
             {
                 Assert.Equal(AcquireStatus.Ready, swapchain.TryAcquire(out var back));
+
+                // Drawables are undefined when handed out, so Metal always reports 0, even when asked to preserve.
+                Assert.Equal(0, swapchain.BufferAge);
                 var enc = d.BeginCommands();
                 enc.BeginRenderPass(ColorAttachment.Clear(back, 1, 0, 0, 1)).EndPass();
                 d.Submit(enc);
@@ -67,6 +71,32 @@ public sealed class MetalTests
         finally
         {
             Objc.objc_release(layer);
+        }
+    }
+
+    [Fact]
+    public void ACopyWithinATextureMovesOverlappingPixels()
+    {
+        Assert.SkipUnless(GpuBackends.Selected == GpuBackend.Metal && GpuBackends.IsAvailable, "needs the Metal backend");
+        using var gpu = new GpuFixture();
+        var d = gpu.Device;
+        const uint w = 64, h = 48;
+        using var tex = d.CreateTexture(new TextureDesc(w, h, GpuFormat.Rgba8Unorm, TextureUsage.CopySource | TextureUsage.CopyDestination));
+        var before = new byte[w * h * 4];
+        for (var i = 0; i < before.Length; i++)
+        {
+            before[i] = (byte)(i * 31 + i / 256);
+        }
+
+        d.WriteTexture(tex, 0, 0, before);
+        var enc = d.BeginCommands();
+        enc.CopyTextureRegion(tex, new GpuRect(0, 5, w, h - 5), 0, 0);
+        d.Submit(enc);
+        var got = new byte[before.Length];
+        d.ReadTexture(tex, 0, 0, got);
+        for (var y = 0; y < h - 5; y++)
+        {
+            Assert.True(before.AsSpan((y + 5) * (int)w * 4, (int)w * 4).SequenceEqual(got.AsSpan(y * (int)w * 4, (int)w * 4)), $"row {y}");
         }
     }
 

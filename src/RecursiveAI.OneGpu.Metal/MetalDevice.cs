@@ -618,6 +618,29 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
 
     // ---- teardown ----
 
+    MetalTexture? _regionScratch;
+
+    /// <summary>A texture the copy-within-a-texture path goes through; kept and grown in 256-pixel steps.</summary>
+    internal MetalTexture RegionScratch(GpuFormat format, uint width, uint height)
+    {
+        var s = _regionScratch;
+        if (s is not null && !s.IsDisposed && s.Format == format && s.Width >= width && s.Height >= height)
+        {
+            return s;
+        }
+
+        if (s is not null && !s.IsDisposed)
+        {
+            width = Math.Max(width, s.Width);
+            height = Math.Max(height, s.Height);
+            s.Dispose();
+        }
+
+        var round = (uint x) => (x + 255) & ~255u;
+        var desc = new TextureDesc(round(width), round(height), format, TextureUsage.CopySource | TextureUsage.CopyDestination) { Label = "region copy scratch" };
+        return _regionScratch = (MetalTexture)CreateTexture(desc);
+    }
+
     void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -641,6 +664,11 @@ internal sealed unsafe partial class MetalDevice : GpuDevice
             {
                 // Tearing down after a failed device: release what we can.
             }
+        }
+
+        if (_regionScratch is { IsDisposed: false } scratch)
+        {
+            scratch.Dispose();
         }
 
         MarkDisposed();
