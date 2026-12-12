@@ -437,6 +437,37 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
     }
 
     /// <inheritdoc />
+    public override void CopyTextureRegion(GpuTexture texture, GpuRect source, uint destinationX, uint destinationY)
+    {
+        var t = MetalChecks.Use<MetalTexture>(_dev, texture, nameof(texture));
+        if ((t.Usage & TextureUsage.CopySource) == 0 || (t.Usage & TextureUsage.CopyDestination) == 0)
+        {
+            throw new ArgumentException("copying within a texture needs CopySource and CopyDestination", nameof(texture));
+        }
+
+        if (t.SampleCount != 1 || MetalMap.IsDepth(t.Format) || t.Dimension != TextureDimension.D2)
+        {
+            throw new ArgumentException("copying within a texture needs a 2D, color, single-sample texture", nameof(texture));
+        }
+
+        GpuChecks.RegionInside(t, source, destinationX, destinationY);
+        if (source.Width == 0 || source.Height == 0 || (source.X == destinationX && source.Y == destinationY))
+        {
+            return;
+        }
+
+        // Metal does not promise a blit whose source and destination overlap in one texture, so the pixels pass through a scratch
+        // texture, with the blit encoder ended between the two copies so the second sees the first.
+        var scratch = _dev.RegionScratch(t.Format, source.Width, source.Height);
+        var size = new MTLSize(source.Width, source.Height, 1);
+        Msg.Void(Blit(), Sel.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_,
+            t.Handle, (nuint)0, (nuint)0, new MTLOrigin(source.X, source.Y, 0), size, scratch.Handle, (nuint)0, (nuint)0, new MTLOrigin(0, 0, 0));
+        EndBlit();
+        Msg.Void(Blit(), Sel.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_,
+            scratch.Handle, (nuint)0, (nuint)0, new MTLOrigin(0, 0, 0), size, t.Handle, (nuint)0, (nuint)0, new MTLOrigin(destinationX, destinationY, 0));
+    }
+
+    /// <inheritdoc />
     public override void GenerateMips(GpuTexture texture)
     {
         var t = MetalChecks.Use<MetalTexture>(_dev, texture, nameof(texture));

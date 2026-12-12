@@ -6,6 +6,20 @@ namespace RecursiveAI.OneGpu;
 /// </summary>
 internal static class GpuChecks
 {
+    /// <summary>Checks that a source rectangle and the same-sized rectangle at the destination both lie inside the texture's first mip level.</summary>
+    internal static void RegionInside(GpuTexture t, GpuRect source, uint destinationX, uint destinationY)
+    {
+        if ((ulong)source.X + source.Width > t.Width || (ulong)source.Y + source.Height > t.Height)
+        {
+            throw new ArgumentOutOfRangeException(nameof(source), "the source rectangle reaches outside the texture");
+        }
+
+        if ((ulong)destinationX + source.Width > t.Width || (ulong)destinationY + source.Height > t.Height)
+        {
+            throw new ArgumentOutOfRangeException(nameof(destinationX), "the destination rectangle reaches outside the texture");
+        }
+    }
+
     /// <summary>Checks a requested swapchain image count: 0 (backend's choice), 2 or 3.</summary>
     /// <exception cref="ArgumentOutOfRangeException">Any other value.</exception>
     internal static void SwapchainImageCount(int count)

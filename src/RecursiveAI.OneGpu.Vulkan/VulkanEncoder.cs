@@ -514,6 +514,41 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         _dev.Fns.vkCmdCopyImage(Current, s.Handle, VkImageLayout.TransferSrcOptimal, d.Handle, VkImageLayout.TransferDstOptimal, s.MipLevels, regions);
     }
 
+    public override void CopyTextureRegion(GpuTexture texture, GpuRect source, uint destinationX, uint destinationY)
+    {
+        EnsureNoPass();
+        var t = (VulkanTexture)GpuChecks.Use(_dev, texture, nameof(texture));
+        if ((t.Usage & TextureUsage.CopySource) == 0 || (t.Usage & TextureUsage.CopyDestination) == 0)
+        {
+            throw new ArgumentException("copying within a texture needs CopySource and CopyDestination (for a backbuffer, CopyDestination in SwapchainDesc.ExtraUsage)", nameof(texture));
+        }
+
+        if (t.SampleCount != 1 || VkMap.IsDepth(t.Format) || t.Dimension != TextureDimension.D2)
+        {
+            throw new ArgumentException("copying within a texture needs a 2D, color, single-sample texture", nameof(texture));
+        }
+
+        GpuChecks.RegionInside(t, source, destinationX, destinationY);
+        if (source.Width == 0 || source.Height == 0 || (source.X == destinationX && source.Y == destinationY))
+        {
+            return;
+        }
+
+        // vkCmdCopyImage requires the regions not to overlap when source and destination are the same image (Vulkan 1.3, valid usage of
+        // vkCmdCopyImage), and a scroll's regions overlap, so the pixels pass through a scratch image: two copies, any overlap.
+        var scratch = _dev.RegionScratch(t.Format, source.Width, source.Height);
+        var layers = new VkImageSubresourceLayers { aspectMask = t.Aspect, mipLevel = 0, baseArrayLayer = 0, layerCount = 1 };
+        var extent = new VkExtent3D { width = source.Width, height = source.Height, depth = 1 };
+        var down = new VkImageCopy { srcSubresource = layers, dstSubresource = layers, srcOffset = new VkOffset3D { x = (int)source.X, y = (int)source.Y }, extent = extent };
+        Barrier(t, Use.CopySource);
+        Barrier(scratch, Use.CopyDestination);
+        _dev.Fns.vkCmdCopyImage(Current, t.Handle, VkImageLayout.TransferSrcOptimal, scratch.Handle, VkImageLayout.TransferDstOptimal, 1, &down);
+        var back = new VkImageCopy { srcSubresource = layers, dstSubresource = layers, dstOffset = new VkOffset3D { x = (int)destinationX, y = (int)destinationY }, extent = extent };
+        Barrier(scratch, Use.CopySource);
+        Barrier(t, Use.CopyDestination);
+        _dev.Fns.vkCmdCopyImage(Current, scratch.Handle, VkImageLayout.TransferSrcOptimal, t.Handle, VkImageLayout.TransferDstOptimal, 1, &back);
+    }
+
     public override void GenerateMips(GpuTexture texture)
     {
         EnsureNoPass();

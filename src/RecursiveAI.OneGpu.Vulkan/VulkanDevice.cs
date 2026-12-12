@@ -56,6 +56,9 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     bool _anisotropy;
     float _maxAnisotropy;
     internal bool HasSwapchainExtension;
+
+    /// <summary>True when VK_KHR_incremental_present is enabled, so a present can carry damage rectangles.</summary>
+    internal bool IncrementalPresent;
     internal uint QueueFamily;
     internal bool SurfaceKhr, XlibKhr, WaylandKhr, Win32Khr, AndroidKhr;
 
@@ -71,6 +74,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     readonly Stack<Staging>[] _stagingFree = new Stack<Staging>[2 * 48];
     ulong _submitCount;
     readonly List<VulkanSwapchain> _acquired = [];
+
+    // Swapchains whose acquired image has had a submission but is not presented yet. A later submission that touches the image again (a
+    // readback or a copy before the frame is drawn) waits for the render-done semaphore the earlier one signalled and signals it again, so
+    // the present waits for the last of them.
+    readonly List<VulkanSwapchain> _chained = [];
     readonly List<VulkanSwapchain> _swapchains = [];
     VulkanEncoder? _upload;
     nint _submitScratch;
@@ -279,6 +287,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         if (HasSwapchainExtension)
         {
             exts.Add("VK_KHR_swapchain");
+            if (info.Extensions.Contains("VK_KHR_incremental_present"))
+            {
+                exts.Add("VK_KHR_incremental_present");
+                IncrementalPresent = true;
+            }
         }
 
         if (useCoopMatrix)
@@ -803,6 +816,8 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     internal void RegisterAcquire(VulkanSwapchain sc) => _acquired.Add(sc);
 
+    internal void ForgetSubmitted(VulkanSwapchain sc) => _chained.Remove(sc);
+
     public override void Submit(GpuCommandEncoder commands)
     {
         ThrowIfLost();
@@ -867,6 +882,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         }
 
         signals[ns++] = new VkSemaphoreSubmitInfo { semaphore = _timeline, value = serial, stageMask = VkPipelineStageFlagBits2.AllCommands };
+        var chainedBefore = _chained.Count;
         for (var i = 0; i < _acquired.Count;)
         {
             var sc = _acquired[i];
@@ -887,6 +903,22 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             signals[ns++] = new VkSemaphoreSubmitInfo { semaphore = sc.RenderDoneSemaphore, stageMask = VkPipelineStageFlagBits2.AllCommands };
             sc.MarkSubmitted();
             _acquired.RemoveAt(i);
+            _chained.Add(sc);
+        }
+
+        for (var c = 0; c < chainedBefore; c++)
+        {
+            var sc = _chained[c];
+            if (nw == MaxSwap || ns == MaxSwap + 1)
+            {
+                break;
+            }
+
+            if (enc.Touches(sc.AcquiredImage) || (upload?.Touches(sc.AcquiredImage) ?? false))
+            {
+                waits[nw++] = new VkSemaphoreSubmitInfo { semaphore = sc.RenderDoneSemaphore, stageMask = VkPipelineStageFlagBits2.AllCommands };
+                signals[ns++] = new VkSemaphoreSubmitInfo { semaphore = sc.RenderDoneSemaphore, stageMask = VkPipelineStageFlagBits2.AllCommands };
+            }
         }
 
         var submit = new VkSubmitInfo2
@@ -1419,6 +1451,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             sc.Dispose();
         }
 
+        DisposeRegionScratch();
         MarkDisposed();
         Teardown();
     }
@@ -1591,10 +1624,47 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
 
     internal void TrackSwapchain(VulkanSwapchain sc) => _swapchains.Add(sc);
 
+    VulkanTexture? _regionScratch;
+
+    /// <summary>
+    /// A texture the copy-within-a-texture path goes through, since Vulkan forbids a copy whose source and destination overlap in one image.
+    /// Kept and grown in 256-pixel steps, so a scroll that repeats the same copy allocates nothing.
+    /// </summary>
+    internal VulkanTexture RegionScratch(GpuFormat format, uint width, uint height)
+    {
+        var s = _regionScratch;
+        if (s is not null && !s.IsDisposed && s.Format == format && s.Width >= width && s.Height >= height)
+        {
+            return s;
+        }
+
+        if (s is not null && !s.IsDisposed)
+        {
+            width = Math.Max(width, s.Width);
+            height = Math.Max(height, s.Height);
+            s.Dispose();
+        }
+
+        var round = (uint x) => (x + 255) & ~255u;
+        var desc = new TextureDesc(round(width), round(height), format, TextureUsage.CopySource | TextureUsage.CopyDestination) { Label = "region copy scratch" };
+        return _regionScratch = (VulkanTexture)CreateTexture(desc);
+    }
+
+    void DisposeRegionScratch()
+    {
+        var s = _regionScratch;
+        _regionScratch = null;
+        if (s is not null && !s.IsDisposed)
+        {
+            s.Dispose();
+        }
+    }
+
     internal void ForgetSwapchain(VulkanSwapchain sc)
     {
         _swapchains.Remove(sc);
         _acquired.Remove(sc);
+        _chained.Remove(sc);
     }
 
     internal float MaxAnisotropy => _anisotropy ? _maxAnisotropy : 1f;

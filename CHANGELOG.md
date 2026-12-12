@@ -6,8 +6,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `GpuSwapchain.BufferAge`: how many presents ago the acquired backbuffer was presented, so an app can redraw only what changed since (1 is the previous frame). Vulkan reports it when `SwapchainDesc.PreserveContents` is set (the images are created unclipped, and the Vulkan specification says a re-acquired image keeps what it was presented with); a new or rebuilt swapchain and an image never presented report 0, and so do Metal and the browser, whose images are undefined.
+- `GpuSwapchain.Present(ReadOnlySpan<GpuRect> damage)` and `SupportsDamage`: Vulkan hands the rectangles to the presentation engine through `VK_KHR_incremental_present` when the device has it; elsewhere the whole image is presented.
+- `GpuCommandEncoder.CopyTextureRegion(texture, source, x, y)` copies a rectangle to another place in the same texture, overlap allowed (a scroll moves kept pixels this way), on Vulkan and Metal. Browsers throw `GpuUnsupportedException`.
 - `GpuDevice.TrimMemory()` gives idle memory back to the driver now: unused memory blocks and idle upload and readback staging (Vulkan; Metal and WebGPU leave memory to the system, so it does nothing there). An app that has gone idle submits nothing, so the device's own trimming, which runs as work is submitted, never ran; call this from the idle path. It does not wait for the GPU and is safe between frames.
 - `SwapchainDesc.ImageCount`: ask for 2 or 3 backbuffers (0, the default, keeps today's choice). An app that draws only when something changes needs 2, and each image costs width x height x 4 bytes. The surface's own limits win; `GpuSwapchain.ImageCount` reports what was made. Metal sets the layer's drawable count; a browser canvas always has 2.
+
+### Fixed
+
+- Vulkan: a submission that touches a backbuffer after an earlier one already did (a readback or copy before the frame is drawn) now chains the render-done semaphore, so the present waits for the last of them. It used to wait only for the first.
 
 ### Changed
 

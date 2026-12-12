@@ -458,7 +458,21 @@ public readonly record struct SwapchainDesc(uint Width, uint Height)
 
     /// <summary>Extra usage flags for the backbuffers besides <see cref="TextureUsage.RenderTarget"/> and <see cref="TextureUsage.CopySource"/>.</summary>
     public TextureUsage ExtraUsage { get; init; }
+
+    /// <summary>
+    /// Asks for backbuffers that keep what was drawn into them, so <see cref="GpuSwapchain.BufferAge"/> can say how stale each one is and a
+    /// host can redraw only what changed. On Vulkan this turns off the surface's "clipped" optimisation: pixels hidden behind other windows
+    /// are then kept too, which costs some drivers a little. Off by default. Backends that cannot keep contents ignore it and report an age of 0.
+    /// </summary>
+    public bool PreserveContents { get; init; }
 }
+
+/// <summary>A rectangle of pixels in a texture or backbuffer, with the origin at the top left.</summary>
+/// <param name="X">Left edge in pixels.</param>
+/// <param name="Y">Top edge in pixels.</param>
+/// <param name="Width">Width in pixels.</param>
+/// <param name="Height">Height in pixels.</param>
+public readonly record struct GpuRect(uint X, uint Y, uint Width, uint Height);
 
 /// <summary>Information about a graphics adapter.</summary>
 /// <param name="Name">Driver-reported device name.</param>

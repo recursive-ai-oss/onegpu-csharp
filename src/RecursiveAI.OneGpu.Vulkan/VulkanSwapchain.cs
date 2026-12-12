@@ -6,6 +6,7 @@ namespace RecursiveAI.OneGpu.Vulkan;
 internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
 {
     const int AcquireRing = 3;
+    const int MaxDamageRects = 32;
 
     readonly VulkanDevice _dev;
     readonly SwapchainDesc _desc;
@@ -25,6 +26,13 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
     VkFormat _vkFormat;
     VkColorSpaceKHR _colorSpace;
     bool _disposed;
+
+    // Buffer age: Vulkan 1.3 (vkQueuePresentKHR) says a re-acquired image, once transitioned away from the present layout, holds what it held
+    // when it was presented, as long as nothing outside Vulkan touched the window and the swapchain is not "clipped". So the age of an image
+    // is how many presents ago it was presented; images never presented, and every image after a rebuild, are 0.
+    ulong _presentCount;
+    ulong[] _presentedAt = [];
+    int _age;
 
     // Android reports Suboptimal for as long as the display is rotated against the swapchain's pre-transform; the compositor does the
     // rotation (Vulkan 1.3 §30.8: preTransform), so only a change of size makes a rebuild worthwhile there.
@@ -294,7 +302,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
             preTransform = _compositorRotates && (caps.supportedTransforms & VkSurfaceTransformFlagBitsKHR.Identity) != 0 ? VkSurfaceTransformFlagBitsKHR.Identity : caps.currentTransform,
             compositeAlpha = alpha,
             presentMode = mode,
-            clipped = 1,
+            clipped = _desc.PreserveContents ? 0u : 1u,
             oldSwapchain = old,
         };
         VkSwapchainKHR sc;
@@ -333,6 +341,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
         var tex = new TextureDesc(w, h, _format, TextureUsage.RenderTarget | TextureUsage.CopySource | _desc.ExtraUsage) { Label = "swapchain image" };
         _images = new VulkanTexture[n];
         _renderDone = new VkSemaphore[n];
+        _presentedAt = new ulong[n];
         for (var i = 0; i < n; i++)
         {
             var view = _dev.CreateView(handles[i], _format, VkImageAspectFlagBits.Color, 1, 1);
@@ -364,6 +373,7 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
 
         _images = [];
         _renderDone = [];
+        _presentedAt = [];
     }
 
     internal VulkanTexture AcquiredImage => _images[_imageIndex];
@@ -430,6 +440,8 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
             }
 
             _imageIndex = index;
+            var at = _presentedAt[index];
+            _age = _desc.PreserveContents && at != 0 ? (int)Math.Min(_presentCount + 1 - at, int.MaxValue) : 0;
             _acquired = true;
             _submitted = false;
             _dev.RegisterAcquire(this);
@@ -440,7 +452,13 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
         return AcquireStatus.Skipped;
     }
 
-    public override void Present()
+    public override int BufferAge => _acquired ? _age : 0;
+
+    public override bool SupportsDamage => _dev.IncrementalPresent;
+
+    public override void Present() => Present([]);
+
+    public override void Present(ReadOnlySpan<GpuRect> damage)
     {
         _dev.ThrowIfLost();
         if (!_acquired)
@@ -457,9 +475,62 @@ internal sealed unsafe class VulkanSwapchain : GpuSwapchain, IRetirable
         var sc = _swapchain;
         var index = _imageIndex;
         var pi = new VkPresentInfoKHR { waitSemaphoreCount = 1, pWaitSemaphores = &wait, swapchainCount = 1, pSwapchains = &sc, pImageIndices = &index };
+
+        // Damage rectangles, clamped to the image; dropped (a full present) when empty, covering the image, or not supported.
+        var rects = stackalloc VkRectLayerKHR[MaxDamageRects];
+        var count = 0u;
+        var regions = new VkPresentRegionsKHR();
+        var region = new VkPresentRegionKHR();
+        if (_dev.IncrementalPresent && !damage.IsEmpty)
+        {
+            var whole = false;
+            for (var i = 0; i < damage.Length && !whole; i++)
+            {
+                var d = damage[i];
+                if (d.X >= _width || d.Y >= _height || d.Width == 0 || d.Height == 0)
+                {
+                    continue;
+                }
+
+                var w = (uint)Math.Min((ulong)d.Width, _width - d.X);
+                var h = (uint)Math.Min((ulong)d.Height, _height - d.Y);
+                if (w == _width && h == _height)
+                {
+                    whole = true;
+                }
+                else if (count < MaxDamageRects)
+                {
+                    rects[count++] = new VkRectLayerKHR { offset = new VkOffset2D { x = (int)d.X, y = (int)d.Y }, extent = new VkExtent2D { width = w, height = h }, layer = 0 };
+                }
+                else
+                {
+                    whole = true; // more rectangles than are worth sending: present everything
+                }
+            }
+
+            if (!whole && count > 0)
+            {
+                region = new VkPresentRegionKHR { rectangleCount = count, pRectangles = rects };
+                regions = new VkPresentRegionsKHR { swapchainCount = 1, pRegions = &region };
+                pi.pNext = &regions;
+            }
+        }
+
         var queue = _dev.Queue;
+        _dev.ForgetSubmitted(this);
         var r = _dev.Inject(_dev.Fns.vkQueuePresentKHR(queue, &pi), "vkQueuePresentKHR");
         _acquired = false;
+        _age = 0;
+        if (r is VkResult.Success or VkResult.Suboptimal)
+        {
+            _presentedAt[index] = ++_presentCount;
+        }
+        else
+        {
+            // A failed present says nothing about what the image holds.
+            _presentedAt[index] = 0;
+        }
+
         if (r == VkResult.ErrorOutOfDate || (r == VkResult.Suboptimal && !_compositorRotates))
         {
             _needsRebuild = true;

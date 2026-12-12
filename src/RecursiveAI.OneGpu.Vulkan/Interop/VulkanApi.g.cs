@@ -4135,6 +4135,31 @@ internal unsafe struct VkPresentInfoKHR
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkRectLayerKHR
+{
+    public VkOffset2D offset;
+    public VkExtent2D extent;
+    public uint layer;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkPresentRegionKHR
+{
+    public uint rectangleCount;
+    public VkRectLayerKHR* pRectangles;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkPresentRegionsKHR
+{
+    public VkStructureType sType;
+    public void* pNext;
+    public uint swapchainCount;
+    public VkPresentRegionKHR* pRegions;
+    public VkPresentRegionsKHR() { sType = VkStructureType.PresentRegions; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VkPushConstantRange
 {
     public VkShaderStageFlagBits stageFlags;

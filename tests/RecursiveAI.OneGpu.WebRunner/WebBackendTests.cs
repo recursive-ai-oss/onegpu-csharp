@@ -112,6 +112,14 @@ public sealed partial class WebBackendTests
         var expected = PreferredFormat() == "bgra8unorm" ? GpuFormat.Bgra8Unorm : GpuFormat.Rgba8Unorm;
         Assert.Equal(expected, swapchain.Format);
 
+        // A canvas keeps nothing between frames and has no damage presents: age 0, a whole-image present, no copy within a texture.
+        Assert.Equal(0, swapchain.BufferAge);
+        Assert.False(swapchain.SupportsDamage);
+        using var plain = gpu.Device.CreateTexture(new TextureDesc(8, 8, GpuFormat.Rgba8Unorm, TextureUsage.CopySource | TextureUsage.CopyDestination));
+        var enc = gpu.Device.BeginCommands();
+        Assert.Throws<GpuUnsupportedException>(() => enc.CopyTextureRegion(plain, new GpuRect(0, 0, 2, 2), 4, 4));
+        gpu.Device.Submit(enc);
+
         // The image is not acquired: on Chrome's software adapter, presenting makes every later read of the page fail (see docs/compute.md).
     }
 
