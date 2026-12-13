@@ -119,7 +119,9 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         }
     }
 
-    internal void Finish()
+    /// <param name="later">The encoder submitted after this one in the same submission, if any. Images it touches are left in whatever
+    /// layout this one's commands end in, because its own commands start from the layout recorded last and return the image to presentation.</param>
+    internal void Finish(VulkanEncoder? later = null)
     {
         EnsureNoPass();
         if (_finished)
@@ -130,7 +132,10 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         // Backbuffers go back to the presentation layout once all drawing is recorded.
         foreach (var t in _swapTouched)
         {
-            Barrier(t, Use.Present);
+            if (later is null || !later.Touches(t))
+            {
+                Barrier(t, Use.Present);
+            }
         }
 
         CloseCurrent();

@@ -831,7 +831,9 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         enc.Finish();
         var upload = _upload;
         _upload = null;
-        upload?.Finish();
+        // The upload commands run first but were recorded before the main ones, so the layout the main commands start from is the one the
+        // uploads leave; a presentation barrier recorded now would run before them and name a layout the image is not in.
+        upload?.Finish(enc);
 
         // Throttle: at most MaxFramesInFlight submissions run ahead of the CPU.
         Poll();

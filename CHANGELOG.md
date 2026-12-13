@@ -16,6 +16,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Vulkan: writing a backbuffer with `WriteTexture` and then drawing or copying in the same submission no longer records a transition back to the presentation layout before the drawing; it named a layout the image was not in (the validation layer reported it), and the presentation transition now covers every stage the render-done semaphore signals.
 - Vulkan: a submission that touches a backbuffer after an earlier one already did (a readback or copy before the frame is drawn) now chains the render-done semaphore, so the present waits for the last of them. It used to wait only for the first.
 
 ### Changed

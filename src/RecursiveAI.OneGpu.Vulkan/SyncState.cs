@@ -78,7 +78,9 @@ internal struct SyncState
                 write = true;
                 break;
             case Use.Present:
-                stage = VkPipelineStageFlagBits2.None;
+                // No access: the present engine's wait on the render-done semaphore makes the transition visible. The stage is the last one
+                // (the semaphore signals at AllCommands), so the transition lies inside the signal's first scope.
+                stage = VkPipelineStageFlagBits2.AllCommands;
                 access = VkAccessFlagBits2.None;
                 layout = VkImageLayout.PresentSrc;
                 break;
