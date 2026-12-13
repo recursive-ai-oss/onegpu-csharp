@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-13
+
 ### Added
 
 - `GpuSwapchain.BufferAge`: how many presents ago the acquired backbuffer was presented, so an app can redraw only what changed since (1 is the previous frame). Vulkan reports it when `SwapchainDesc.PreserveContents` is set (the images are created unclipped, and the Vulkan specification says a re-acquired image keeps what it was presented with); a new or rebuilt swapchain and an image never presented report 0, and so do Metal and the browser, whose images are undefined.

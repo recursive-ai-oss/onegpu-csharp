@@ -7,7 +7,7 @@
   <PropertyGroup Label="Name">
     <!-- Package IDs equal project names, which all start with this prefix. The prefix is written here only. -->
     <PackagePrefix>RecursiveAI.OneGpu</PackagePrefix>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
   </PropertyGroup>
 
   <PropertyGroup Label="Output">
@@ -70,7 +70,7 @@
        each release. -->
   <PropertyGroup Condition="'$(IsPackable)' != 'false'">
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>1.1.2</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>1.2.0</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <!-- "Ships" means the code goes into a consumer's program: everything under src/. Those projects get the package guard

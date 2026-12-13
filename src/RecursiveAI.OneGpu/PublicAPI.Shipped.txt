@@ -900,3 +900,40 @@ virtual RecursiveAI.OneGpu.GpuDevice.CreateShader(in RecursiveAI.OneGpu.ShaderSo
 virtual RecursiveAI.OneGpu.GpuDevice.MemoryStats.get -> RecursiveAI.OneGpu.GpuMemoryStats
 virtual RecursiveAI.OneGpu.GpuDevice.ReadBufferAsync(RecursiveAI.OneGpu.GpuBuffer! buffer, ulong offset, System.Memory<byte> destination) -> System.Threading.Tasks.ValueTask
 virtual RecursiveAI.OneGpu.GpuDevice.ReadTextureAsync(RecursiveAI.OneGpu.GpuTexture! texture, uint mipLevel, uint layer, System.Memory<byte> destination) -> System.Threading.Tasks.ValueTask
+virtual RecursiveAI.OneGpu.GpuDevice.TrimMemory() -> void
+RecursiveAI.OneGpu.SwapchainDesc.ImageCount.get -> int
+RecursiveAI.OneGpu.SwapchainDesc.ImageCount.init -> void
+RecursiveAI.OneGpu.GpuDevice.IsLost.get -> bool
+RecursiveAI.OneGpu.GpuDevice.LostError.get -> RecursiveAI.OneGpu.GpuDeviceLostException?
+RecursiveAI.OneGpu.GpuDevice.Lost -> System.EventHandler<RecursiveAI.OneGpu.GpuDeviceLostEventArgs!>?
+RecursiveAI.OneGpu.GpuDevice.SimulateLoss() -> void
+RecursiveAI.OneGpu.GpuDeviceLostEventArgs
+RecursiveAI.OneGpu.GpuDeviceLostEventArgs.Error.get -> RecursiveAI.OneGpu.GpuDeviceLostException!
+RecursiveAI.OneGpu.GpuDeviceLostEventArgs.GpuDeviceLostEventArgs(RecursiveAI.OneGpu.GpuDeviceLostException! error) -> void
+RecursiveAI.OneGpu.GpuDeviceLostException.GpuDeviceLostException(string! message, string? operation, RecursiveAI.OneGpu.GpuDeviceLostReason reason) -> void
+RecursiveAI.OneGpu.GpuDeviceLostException.Reason.get -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Destroyed = 3 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.NoProgress = 2 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Reported = 1 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Simulated = 4 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceLostReason.Unknown = 0 -> RecursiveAI.OneGpu.GpuDeviceLostReason
+RecursiveAI.OneGpu.GpuDeviceOptions.LostTimeout.get -> System.TimeSpan?
+RecursiveAI.OneGpu.GpuDeviceOptions.LostTimeout.init -> void
+RecursiveAI.OneGpu.SwapchainDesc.PreserveContents.get -> bool
+RecursiveAI.OneGpu.SwapchainDesc.PreserveContents.init -> void
+RecursiveAI.OneGpu.GpuRect
+RecursiveAI.OneGpu.GpuRect.GpuRect() -> void
+RecursiveAI.OneGpu.GpuRect.GpuRect(uint X, uint Y, uint Width, uint Height) -> void
+RecursiveAI.OneGpu.GpuRect.Height.get -> uint
+RecursiveAI.OneGpu.GpuRect.Height.init -> void
+RecursiveAI.OneGpu.GpuRect.Width.get -> uint
+RecursiveAI.OneGpu.GpuRect.Width.init -> void
+RecursiveAI.OneGpu.GpuRect.X.get -> uint
+RecursiveAI.OneGpu.GpuRect.X.init -> void
+RecursiveAI.OneGpu.GpuRect.Y.get -> uint
+RecursiveAI.OneGpu.GpuRect.Y.init -> void
+virtual RecursiveAI.OneGpu.GpuSwapchain.BufferAge.get -> int
+virtual RecursiveAI.OneGpu.GpuSwapchain.SupportsDamage.get -> bool
+virtual RecursiveAI.OneGpu.GpuSwapchain.Present(System.ReadOnlySpan<RecursiveAI.OneGpu.GpuRect> damage) -> void
+virtual RecursiveAI.OneGpu.GpuCommandEncoder.CopyTextureRegion(RecursiveAI.OneGpu.GpuTexture! texture, RecursiveAI.OneGpu.GpuRect source, uint destinationX, uint destinationY) -> void
