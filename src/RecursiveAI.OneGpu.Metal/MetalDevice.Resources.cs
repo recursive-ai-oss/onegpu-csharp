@@ -631,6 +631,7 @@ internal sealed unsafe partial class MetalDevice
     public override GpuSwapchain CreateSwapchain(in SurfaceSource surface, in SwapchainDesc desc)
     {
         ThrowIfLost();
+        GpuChecks.SwapchainImageCount(desc.ImageCount);
         if (surface.Kind != SurfaceKind.Metal)
         {
             throw new GpuUnsupportedException($"the Metal backend presents to a CAMetalLayer (SurfaceSource.MetalLayer), not {surface.Kind}");

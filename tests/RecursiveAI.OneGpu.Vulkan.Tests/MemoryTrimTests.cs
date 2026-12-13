@@ -23,6 +23,9 @@ public sealed class MemoryTrimTests
     [Fact]
     public void TrimMemoryGivesBackIdleStagingAndEmptyBlocks()
     {
+        // Metal makes a staging buffer per transfer and frees it when the transfer ends, and the system owns every other allocation, so
+        // an idle Metal device holds nothing a trim could give back (TrimMemory documents that it does nothing there).
+        Assert.SkipUnless(GpuBackends.Selected == GpuBackend.Vulkan, "only Vulkan keeps idle staging and empty blocks");
         using var gpu = new GpuFixture();
         var d = gpu.Device;
         using var buffer = d.CreateBuffer(new BufferDesc(6 * Mb, BufferUsage.Storage | BufferUsage.CopyDestination | BufferUsage.CopySource));

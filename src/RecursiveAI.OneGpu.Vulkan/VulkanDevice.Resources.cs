@@ -948,6 +948,7 @@ internal sealed unsafe partial class VulkanDevice
     public override GpuSwapchain CreateSwapchain(in SurfaceSource surface, in SwapchainDesc desc)
     {
         ThrowIfLost();
+        GpuChecks.SwapchainImageCount(desc.ImageCount);
         return new VulkanSwapchain(this, surface, desc);
     }
 }
