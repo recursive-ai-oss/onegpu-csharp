@@ -1,5 +1,7 @@
 # OneGpu
 
+[Website](https://recursiveai.org/onegpu/) · [Docs](https://recursiveai.org/onegpu/docs/) · [Cookbook](https://recursiveai.org/onegpu/cookbook/)
+
 **GPU compute for .NET in pure C#, on Vulkan, Metal and browser WebGPU, with
 the kernels machine-learning inference needs: GEMM, attention, convolution and
 more.** One API runs on NVIDIA, AMD and Intel GPUs under Windows and Linux, on
