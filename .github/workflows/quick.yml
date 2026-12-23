@@ -1,0 +1,48 @@
+name: quick
+
+# One Linux check for other branches; ci.yml runs the full checks.
+on:
+  push:
+    branches-ignore: [main, 'ci-check/**', 'release/**']
+    paths-ignore: ['**/README.md', 'docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  linux:
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04 # the validation layer pinned in tools/ci/fetch-validation-layer.sh is an Ubuntu 24.04 package
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep build output out of the checkout
+        run: echo "ONEGPU_ARTIFACTS=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Install the Vulkan software driver, the validation layer and the Native AOT toolchain
+        run: |
+          sudo apt-get update
+          # The layer version is pinned in tools/ci/fetch-validation-layer.sh, the one place local runs read too.
+          layer=$(sed -n 's/^LAYER_PACKAGE_VERSION="\(.*\)"$/\1/p' tools/ci/fetch-validation-layer.sh)
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers "vulkan-validationlayers=$layer" clang zlib1g-dev
+      - name: Restore
+        run: dotnet restore tests/RecursiveAI.OneGpu.Vulkan.Tests && dotnet restore tests/RecursiveAI.OneGpu.Tests && dotnet restore tests/RecursiveAI.OneGpu.Kernels.Tests && dotnet restore tests/RecursiveAI.OneGpu.AotSmoke
+      - name: Build (warnings are errors) and repository checks
+        run: tools/ci/build.sh
+      - name: Core tests (no device needed)
+        run: dotnet test --no-build -c Release --project tests/RecursiveAI.OneGpu.Tests
+      - name: Vulkan tests on lavapipe (validation layer required, no messages allowed)
+        run: VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json tools/ci/test-vulkan.sh
+      - name: Native AOT smoke (warnings are errors)
+        run: VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json tools/ci/aot-smoke.sh
