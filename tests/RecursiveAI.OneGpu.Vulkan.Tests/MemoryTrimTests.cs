@@ -17,7 +17,8 @@ public sealed class MemoryTrimTests
 
         // One small upload takes one small staging chunk and one small block, not a 64 MB block per memory type.
         var used = d.MemoryStats.ReservedBytes;
-        Assert.True(used - start <= 16 * Mb, $"a 64 KB upload grew the device's memory by {(used - start) / (double)Mb} MB");
+        // Metal counts what every device of the process holds, so the total can also fall here when an earlier test's memory is freed.
+        Assert.True(used <= start + 16 * Mb, $"a 64 KB upload grew the device's memory by {((double)used - start) / Mb} MB");
     }
 
     [Fact]

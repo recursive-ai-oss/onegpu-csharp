@@ -4,6 +4,17 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-23
+
+### Security
+
+- Windows: `vulkan-1.dll` is now loaded from System32 only. Earlier versions of `RecursiveAI.OneGpu.Vulkan`, which `RecursiveAI.OneGpu.Backends` brings in, loaded it by bare name, so a DLL with that name in the program's folder was run in place of the system's; on a PC without Vulkan, one in the current directory or in a folder on `PATH` was run too. Windows programs that use either package should update. Linux, macOS and the browser are not affected.
+- Windows: `MetalGpu.CreateDevice` and `MetalGpu.EnumerateAdapters` now throw `GpuUnsupportedException`. Before, they looked for the Apple libraries under the root of the current drive and in the program's folder, where a planted file could be loaded. This applied only to programs that asked for Metal on Windows, for example with `ONEGPU_BACKEND=metal`.
+
+### Changed
+
+- Windows: a bare file name in `ONEGPU_VULKAN_LIBRARY` is now looked for in System32 only, and a relative path is ignored: give a full path. The DLLs that a loader given by full path needs are looked for in its own folder and System32 only, no longer in the current directory, `PATH` or folders added with `SetDllDirectory` or `AddDllDirectory`.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added

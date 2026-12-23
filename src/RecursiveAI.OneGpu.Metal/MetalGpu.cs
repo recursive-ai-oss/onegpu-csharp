@@ -29,8 +29,10 @@ public static unsafe class MetalGpu
     }
 
     /// <summary>Lists the Metal devices of this machine.</summary>
+    /// <exception cref="GpuUnsupportedException">Called on Windows.</exception>
     public static IReadOnlyList<GpuAdapterInfo> EnumerateAdapters()
     {
+        RefuseWindows();
         using var pool = new Pool();
         var devices = Devices();
         try
@@ -58,6 +60,7 @@ public static unsafe class MetalGpu
     /// <exception cref="GpuUnsupportedException">No Metal device, not an Apple arm64 platform, or validation was required but is off.</exception>
     public static GpuDevice CreateDevice(GpuDeviceOptions? options = null)
     {
+        RefuseWindows();
         options ??= new GpuDeviceOptions();
         if (options.Validation || options.RequireValidation)
         {
@@ -91,6 +94,15 @@ public static unsafe class MetalGpu
         }
 
         return new MetalDevice(chosen, Describe(chosen), debug);
+    }
+
+    // The Apple library paths are not full paths on Windows: they name files on the current drive, so nothing may reach them there.
+    static void RefuseWindows()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            throw new GpuUnsupportedException("the Metal backend needs macOS or iOS on arm64");
+        }
     }
 
     /// <summary>A <c>CAMetalLayer</c> that belongs to no view, with one reference for the caller to release. Lets tests and tools present without a window.</summary>
