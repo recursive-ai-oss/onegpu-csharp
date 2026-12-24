@@ -2,9 +2,9 @@ name: ci
 
 # Runs on every push to main, on ci-check/** branches (a release candidate is checked there before its tag) and on pull requests.
 #
-# GitHub-hosted runners have no GPU. The Vulkan tests run on Mesa's software driver (lavapipe) with the Khronos validation layer, both from
-# the runner's package manager; that proves correctness and validation-cleanliness, not speed. Metal and hardware Vulkan are checked on
-# real machines with tools/ci/test-metal.sh and tools/ci/test-vulkan.sh, and the browser with tools/ci/test-web.sh.
+# GitHub-hosted runners have no GPU. On Linux the Vulkan tests run on Mesa's software driver (lavapipe) with the Khronos validation layer,
+# both from the runner's package manager; that proves correctness and validation-cleanliness, not speed. Metal and hardware Vulkan are checked
+# on real machines with tools/ci/test-metal.sh and tools/ci/test-vulkan.sh, and the browser with tools/ci/test-web.sh.
 
 on:
   push:
@@ -58,6 +58,47 @@ jobs:
         run: VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json tools/ci/test-vulkan.sh
       - name: Native AOT smoke (warnings are errors)
         run: VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json tools/ci/aot-smoke.sh
+
+  desktop:
+    # Windows and macOS on virtual machines without a graphics card. A green job does not mean that every test ran: tests that need a device
+    # skip where there is none. Windows has a Vulkan loader but no driver, so only the tests that need no device run there. macOS has a
+    # virtual Metal device, so most Metal tests run on it too; real hardware is checked with tools/ci/test-metal.sh and test-vulkan.sh.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # Metal's API validation, which the tests require before they create a device. Shader validation, which tools/ci/test-metal.sh also turns
+      # on, stays off here: on the virtual device it makes kernels and texture reads return wrong results. No effect on Windows.
+      MTL_DEBUG_LAYER: '1'
+      MTL_DEBUG_LAYER_ERROR_MODE: assert
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep build output out of the checkout
+        run: echo "ONEGPU_ARTIFACTS=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Build (warnings are errors)
+        run: for p in Tests Vulkan.Tests Kernels.Tests; do dotnet build "tests/RecursiveAI.OneGpu.$p" -c Release; done
+      - name: Core tests (no device needed)
+        run: dotnet test --no-build -c Release --project tests/RecursiveAI.OneGpu.Tests
+      - name: Backend tests
+        if: ${{ !cancelled() }}
+        run: dotnet test --no-build -c Release --project tests/RecursiveAI.OneGpu.Vulkan.Tests
+      - name: Kernel tests
+        if: ${{ !cancelled() }}
+        run: dotnet test --no-build -c Release --project tests/RecursiveAI.OneGpu.Kernels.Tests
+      - name: Native AOT publish of the smoke app (warnings are errors)
+        if: ${{ !cancelled() }}
+        run: dotnet publish tests/RecursiveAI.OneGpu.AotSmoke -c Release -o "$RUNNER_TEMP/aot"
 
   browser-wasm:
     # Builds the WebGPU backend and the browser test runner for WebAssembly. Running them needs a browser, which tools/ci/test-web.sh does.
