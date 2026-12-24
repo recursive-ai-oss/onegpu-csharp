@@ -366,6 +366,12 @@ public sealed class FeatureTests
 
         if (d.Capabilities.DepthClamp)
         {
+            // A virtual Mac's device clips instead of clamping while Metal API validation is on, in plain Metal too. The cases above have run.
+            if (d.Adapter.Name == "Apple Paravirtual device")
+            {
+                Assert.Skip("the virtual machine's Metal device ignores depth clamping while API validation is on");
+            }
+
             // Depth 1.5 is clipped away without clamping, so the cleared 0 stays; with clamping 1.0 is written.
             var always = new DepthStencilState(GpuFormat.Depth32Float) { DepthCompare = CompareFunction.Always };
             await Case(farVs, always, false, 0f, false, false);

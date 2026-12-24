@@ -115,6 +115,12 @@ public sealed class MetalTests
         Assert.SkipUnless(GpuBackends.Selected == GpuBackend.Metal && GpuBackends.IsAvailable, "needs the Metal backend");
         using var gpu = new GpuFixture();
         var d = (MetalDevice)gpu.Device;
+        // A virtual Mac's device reports no counter sampling at pass boundaries and no counter sets: there is no clock to measure there.
+        if (!d.Capabilities.Timestamps && d.Adapter.Name == "Apple Paravirtual device")
+        {
+            Assert.Skip("the virtual machine's Metal device has no counter sampling at pass boundaries, so no GPU timestamps");
+        }
+
         Assert.True(d.Capabilities.Timestamps);
         using var set = d.CreateTimestampSet(2);
         var tick = d.NanosecondsPerTick;
