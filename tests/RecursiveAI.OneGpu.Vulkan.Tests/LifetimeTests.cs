@@ -72,8 +72,8 @@ public sealed class LifetimeTests
     [Fact]
     public void AnObjectNeverDisposedIsNamedInTheMessagesOfItsDeviceAfterDispose()
     {
-        var d = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
-        var other = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
+        var d = TestDevices.OrSkip(() => GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true }));
+        var other = TestDevices.OrSkip(() => GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true }));
         var kept = d.CreateBuffer(new BufferDesc(256, BufferUsage.Storage) { Label = "forgotten" });
         using var fine = d.CreateBuffer<uint>(16);
         fine.Dispose();
@@ -92,7 +92,7 @@ public sealed class LifetimeTests
     [Fact]
     public void ALostDeviceDisposedWithUndisposedObjectsListsNoLeaks()
     {
-        var d = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
+        var d = TestDevices.OrSkip(() => GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true }));
         var kept = d.CreateBuffer(new BufferDesc(256, BufferUsage.Storage) { Label = "forgotten" });
         d.WaitIdle();
         d.SimulateLoss();

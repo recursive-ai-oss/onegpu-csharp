@@ -434,6 +434,7 @@ public sealed class RenderTests
     [Fact]
     public void AdapterSelectionByKindAndName()
     {
+        TestDevices.OrSkip(() => GpuBackends.CreateDevice()).Dispose();
         var adapters = GpuBackends.EnumerateAdapters();
         Assert.NotEmpty(adapters);
         using var sw = GpuBackends.CreateDevice(new GpuDeviceOptions { Adapter = adapters[0].Name });

@@ -6,6 +6,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="RecursiveAI.OneGpu.Vulkan.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../RecursiveAI.OneGpu/RecursiveAI.OneGpu.csproj" />
     <ProjectReference Include="../RecursiveAI.OneGpu.Vulkan/RecursiveAI.OneGpu.Vulkan.csproj" />
     <ProjectReference Include="../RecursiveAI.OneGpu.Metal/RecursiveAI.OneGpu.Metal.csproj" />

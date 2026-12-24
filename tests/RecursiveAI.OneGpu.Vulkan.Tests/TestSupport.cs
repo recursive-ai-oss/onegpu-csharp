@@ -2,16 +2,14 @@ using System.Runtime.CompilerServices;
 
 namespace RecursiveAI.OneGpu.Vulkan.Tests;
 
-/// <summary>Creates a device with the validation layer required, and fails the test if the layer reported anything.</summary>
-internal sealed class GpuFixture : IDisposable
+internal static class TestDevices
 {
-    public GpuDevice Device { get; }
-
-    public GpuFixture(TimeSpan? lostTimeout = null)
+    /// <summary>Makes something that needs a device, and skips the test where there is none.</summary>
+    public static T OrSkip<T>(Func<T> make)
     {
         try
         {
-            Device = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true, LostTimeout = lostTimeout });
+            return make();
         }
         catch (GpuUnsupportedException e) when (e.Capability is null && Environment.GetEnvironmentVariable("ONEGPU_REQUIRE_DEVICE") != "1")
         {
@@ -20,6 +18,17 @@ internal sealed class GpuFixture : IDisposable
             Assert.Skip("no GPU device available: " + e.Message);
             throw;
         }
+    }
+}
+
+/// <summary>Creates a device with the validation layer required, and fails the test if the layer reported anything.</summary>
+internal sealed class GpuFixture : IDisposable
+{
+    public GpuDevice Device { get; }
+
+    public GpuFixture(TimeSpan? lostTimeout = null)
+    {
+        Device = TestDevices.OrSkip(() => GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true, LostTimeout = lostTimeout }));
     }
 
     public void Dispose()

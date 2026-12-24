@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices.JavaScript;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using OneShader.Reflection;
 
@@ -7,8 +8,19 @@ namespace RecursiveAI.OneGpu.WebGpu;
 /// <summary>Creates WebGPU devices in the browser.</summary>
 public static class WebGpu
 {
-    /// <summary>True when the page has a WebGPU implementation (navigator.gpu exists).</summary>
-    public static bool IsAvailable => OperatingSystem.IsBrowser();
+    /// <summary>
+    /// True when the page has a WebGPU implementation (<c>navigator.gpu</c> exists, which browsers only offer to a secure context).
+    /// Whether it can give an adapter is only known asynchronously: <see cref="CreateDeviceAsync"/> throws
+    /// <see cref="GpuUnsupportedException"/> when it cannot.
+    /// </summary>
+    public static bool IsAvailable => OperatingSystem.IsBrowser() && HasNavigatorGpu();
+
+    [SupportedOSPlatform("browser")]
+    static bool HasNavigatorGpu()
+    {
+        using var navigator = JSHost.GlobalThis.GetPropertyAsJSObject("navigator");
+        return navigator?.GetTypeOfProperty("gpu") == "object";
+    }
 
     /// <summary>Runs everything recorded so far and waits until the GPU has finished it, so errors it caused have been reported.</summary>
     /// <exception cref="GpuDeviceLostException">The device is lost, before or during the wait.</exception>

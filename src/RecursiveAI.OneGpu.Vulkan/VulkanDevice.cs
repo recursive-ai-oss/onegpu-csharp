@@ -168,7 +168,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
     {
         using var arena = new Arena();
 
-        // Features the backend relies on: dynamic rendering and synchronization2 (Vulkan 1.3), timeline semaphores (1.2).
+        // Adapter enumeration has checked the features the backend relies on.
         // The chain also asks about the compute extensions the adapter lists, so one query covers what shaders may use.
         var hasCoopMatrix = info.Extensions.Contains("VK_KHR_cooperative_matrix");
         var hasBFloat16 = info.Extensions.Contains("VK_KHR_shader_bfloat16");
@@ -192,11 +192,6 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         var f11 = new VkPhysicalDeviceVulkan11Features { pNext = &f12 };
         var f2 = new VkPhysicalDeviceFeatures2 { pNext = &f11 };
         _instanceFns.vkGetPhysicalDeviceFeatures2(_physical, &f2);
-        if (f13.dynamicRendering == 0 || f13.synchronization2 == 0 || f12.timelineSemaphore == 0)
-        {
-            throw new GpuUnsupportedException($"adapter '{_adapter.Name}' lacks dynamic rendering, synchronization2 or timeline semaphores (Vulkan 1.3 core features)");
-        }
-
         _anisotropy = f2.features.samplerAnisotropy != 0;
         QueueFamily = info.QueueFamily;
 

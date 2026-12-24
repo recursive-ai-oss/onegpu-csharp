@@ -12,6 +12,9 @@ internal sealed unsafe class VulkanInstance
 
     const string ValidationLayer = "VK_LAYER_KHRONOS_validation";
 
+    /// <summary>Key in <see cref="Exception.Data"/> of a failure that another attempt may not meet.</summary>
+    internal const string Passing = "onegpu.passing";
+
     public VkInstance Handle;
     public readonly VkGlobalFns Global = new();
     public readonly VkInstanceFns Fns = new();
@@ -26,7 +29,7 @@ internal sealed unsafe class VulkanInstance
     // Some drivers (NVIDIA 595 is one) refuse new instances after a few dozen create/destroy pairs in one process, so a device does not get an
     // instance of its own: processes share one per validation setting, kept for the life of the process. Each device still gets its own
     // message sink.
-    static readonly object SharedLock = new();
+    internal static readonly object SharedLock = new();
     static VulkanInstance? _sharedPlain;
     static VulkanInstance? _sharedValidated;
 
@@ -67,17 +70,29 @@ internal sealed unsafe class VulkanInstance
         }
     }
 
+    /// <summary>The shared instance for one validation setting, when a device has been made from it. No reference is taken.</summary>
+    internal static VulkanInstance? Shared(bool validated) => validated ? _sharedValidated : _sharedPlain;
+
     static VulkanInstance Create(GpuDeviceOptions options)
     {
-        if (!VulkanLoader.IsAvailable())
+        if (!VulkanLoader.TryLoadLoader(out var loader))
         {
-            throw new GpuUnsupportedException("the Vulkan loader library was not found on this machine");
+            throw new GpuUnsupportedException(NoLoader);
         }
 
+        NativeLibrary.Free(loader);
+        return Create(options, &GetProcThunk, options.Validation || EnvFlag("ONEGPU_VALIDATION"));
+    }
+
+    internal const string NoLoader = "the Vulkan loader library was not found on this machine";
+
+    /// <summary>Makes an instance that is nobody's shared one, through the given <c>vkGetInstanceProcAddr</c>.</summary>
+    internal static VulkanInstance Create(GpuDeviceOptions options, delegate* unmanaged<nint, byte*, nint> get, bool validation)
+    {
         var inst = new VulkanInstance();
         try
         {
-            inst.Init(options);
+            inst.Init(options, get, validation);
             return inst;
         }
         catch
@@ -96,9 +111,13 @@ internal sealed unsafe class VulkanInstance
     [UnmanagedCallersOnly]
     static nint GetProcThunk(nint instance, byte* name) => VulkanLoader.GetInstanceProcAddr(instance, name);
 
-    void Init(GpuDeviceOptions options)
+    void Init(GpuDeviceOptions options, delegate* unmanaged<nint, byte*, nint> get, bool wantValidation)
     {
-        Global.Load(0, &GetProcThunk);
+        Global.Load(0, get);
+        if (Global.vkCreateInstance == null || Global.vkEnumerateInstanceExtensionProperties == null)
+        {
+            throw new GpuUnsupportedException("the Vulkan loader library has no vkCreateInstance");
+        }
 
         uint apiVersion = 1u << 22;
         if (Global.vkEnumerateInstanceVersion != null)
@@ -127,7 +146,6 @@ internal sealed unsafe class VulkanInstance
             available.Add(Name(e.extensionName));
         }
 
-        var wantValidation = options.Validation || EnvFlag("ONEGPU_VALIDATION");
         var layerPresent = false;
         if (wantValidation)
         {
@@ -266,13 +284,21 @@ internal sealed unsafe class VulkanInstance
         };
         VkInstance instance;
         var r = Global.vkCreateInstance(&ici, null, &instance);
+        if (r == VkResult.ErrorIncompatibleDriver)
+        {
+            throw new GpuUnsupportedException($"no Vulkan driver was found (vkCreateInstance failed: {r})");
+        }
+
         if (r < 0)
         {
-            throw new GpuUnsupportedException($"vkCreateInstance failed: {r}");
+            // Out of memory and the like may pass, so the availability check asks again next time.
+            var error = new GpuUnsupportedException($"vkCreateInstance failed: {r}");
+            error.Data[Passing] = true;
+            throw error;
         }
 
         Handle = instance;
-        Fns.Load(instance.Value, &GetProcThunk);
+        Fns.Load(instance.Value, get);
 
         if (debugUtils)
         {
@@ -343,7 +369,7 @@ internal sealed unsafe class VulkanInstance
                 }
             }
 
-            if (family < 0)
+            if (family < 0 || !HasRequiredFeatures(pd))
             {
                 continue;
             }
@@ -382,6 +408,16 @@ internal sealed unsafe class VulkanInstance
         // The loader lists devices in driver discovery order, which differs between runs and machines.
         // Sorting here makes every index, every list and every first match below the same each time.
         Adapters.Sort(Compare);
+    }
+
+    // Dynamic rendering and synchronization2 (Vulkan 1.3) and timeline semaphores (1.2), which the backend cannot do without.
+    bool HasRequiredFeatures(VkPhysicalDevice pd)
+    {
+        var f13 = new VkPhysicalDeviceVulkan13Features();
+        var f12 = new VkPhysicalDeviceVulkan12Features { pNext = &f13 };
+        var f2 = new VkPhysicalDeviceFeatures2 { pNext = &f12 };
+        Fns.vkGetPhysicalDeviceFeatures2(pd, &f2);
+        return f13.dynamicRendering != 0 && f13.synchronization2 != 0 && f12.timelineSemaphore != 0;
     }
 
     static int KindRank(AdapterKind k) => k switch
@@ -436,7 +472,7 @@ internal sealed unsafe class VulkanInstance
     {
         if (adapters.Count == 0)
         {
-            throw new GpuUnsupportedException("no Vulkan 1.3 adapter with graphics and compute queues was found");
+            throw new GpuUnsupportedException("no Vulkan 1.3 adapter with graphics and compute queues, dynamic rendering, synchronization2 and timeline semaphores was found");
         }
 
         if (!string.IsNullOrEmpty(spec))

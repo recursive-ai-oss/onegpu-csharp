@@ -21,6 +21,9 @@ public sealed partial class WebBackendTests
         d.CreateComputeKernel(new ShaderSource(ShaderStage.Compute, VectorAdd.AddUint.EntryPoint) { SpirV = VectorAdd.AddUint.SpirV, Wgsl = VectorAdd.AddUint.Wgsl, WgslEntryPoint = VectorAdd.AddUint.WgslEntryPoint, Msl = VectorAdd.AddUint.Msl, MslFunctionName = VectorAdd.AddUint.MslFunctionName, Layout = VectorAdd.AddUint.Layout });
 
     [Fact]
+    public void TheBrowserThatRunsTheseTestsOffersWebGpu() => Assert.True(WebGpu.WebGpu.IsAvailable);
+
+    [Fact]
     public void ABufferLargerThanTheAdapterAllowsIsRefusedBeforeTheBrowserSeesIt()
     {
         using var gpu = new GpuFixture();

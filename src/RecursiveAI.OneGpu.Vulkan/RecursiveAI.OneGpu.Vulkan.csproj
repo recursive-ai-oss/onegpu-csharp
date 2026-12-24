@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="RecursiveAI.OneGpu.Vulkan.Tests" />
+    <InternalsVisibleTo Include="RecursiveAI.OneGpu.Backends" />
   </ItemGroup>
 
 </Project>

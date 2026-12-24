@@ -99,7 +99,7 @@ public sealed class HostileArgumentTests
     [Fact]
     public void ADisposedDeviceRefusesEveryCallWithoutEndingTheProcess()
     {
-        var d = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
+        var d = TestDevices.OrSkip(() => GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true }));
         var buffer = d.CreateBuffer(new BufferDesc(256, Copy));
         var enc = d.BeginCommands();
         buffer.Dispose();
@@ -270,7 +270,7 @@ public sealed class HostileArgumentTests
     {
         // The loss is only flagged: the GPU keeps running the kernel. Dispose has to wait for it (or, when it finished long ago, still look
         // at the queue so the layer and the driver know) before the buffer, pipeline and descriptors go.
-        var d = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
+        var d = TestDevices.OrSkip(() => GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true }));
         var kernel = SpinKernel(d);
         var result = d.CreateBuffer<float>(64);
         var group = kernel.CreateBindGroup(d, 0, [BindGroupEntry.ForBuffer(0, result.Buffer)]);
@@ -315,7 +315,7 @@ public sealed class HostileArgumentTests
     {
         // The device is disposed first (after a simulated loss, with a kernel still running), the buffer, bind group and kernel after it.
         // The driver device must outlive all of them: destroying it earlier is a validation error (objects still alive at vkDestroyDevice).
-        var d = GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true });
+        var d = TestDevices.OrSkip(() => GpuBackends.CreateDevice(new GpuDeviceOptions { Validation = true, RequireValidation = true }));
         var kernel = SpinKernel(d);
         var result = d.CreateBuffer<float>(64);
         var group = kernel.CreateBindGroup(d, 0, [BindGroupEntry.ForBuffer(0, result.Buffer)]);

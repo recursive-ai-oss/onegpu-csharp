@@ -8,7 +8,7 @@ Read by the packages:
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `ONEGPU_BACKEND` | `GpuBackends` | `vulkan` or `metal` (any case) overrides the platform's choice. Anything else, or unset: Metal on macOS and iOS, Vulkan elsewhere. In a browser the backend is always WebGPU. |
+| `ONEGPU_BACKEND` | `GpuBackends` | `vulkan` or `metal` (any case) names the backend, which is then used whether it works or not. Anything else (`auto`), or unset: Metal on macOS and iOS, Vulkan elsewhere; a Mac where Metal is not available and Vulkan is uses Vulkan. In a browser the backend is always WebGPU. |
 | `ONEGPU_ADAPTER` | Vulkan, Metal | Picks the adapter whose name contains this text (case-insensitive) or whose kind is `software`, `discrete` or `integrated`. Wins over `GpuDeviceOptions.Adapter`. The first match in the backend's adapter order is used; no match throws `GpuUnsupportedException`. |
 | `ONEGPU_VALIDATION` | Vulkan | `1` or `true` turns on the Khronos validation layer, as `GpuDeviceOptions.Validation` does. Messages are collected per device (`GpuDevice.TakeValidationMessages`). |
 | `ONEGPU_VALIDATION_OPTIONAL` | Vulkan | `1` or `true` makes `GpuDeviceOptions.RequireValidation` fall back to running without the layer, with a notice, when the layer is not installed. Otherwise a missing layer throws. |

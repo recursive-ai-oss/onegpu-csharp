@@ -6,33 +6,64 @@ namespace RecursiveAI.OneGpu.Metal;
 /// <summary>Entry point of the Metal backend.</summary>
 public static unsafe class MetalGpu
 {
-    /// <summary>Whether this machine can run the backend: an Apple arm64 platform with a Metal device.</summary>
-    public static bool IsAvailable
+    /// <summary>
+    /// Whether <see cref="CreateDevice"/> with default options would find a device: an Apple arm64 platform with a Metal device,
+    /// <c>ONEGPU_ADAPTER</c> included. Never throws, and may be called from any thread.
+    /// </summary>
+    public static bool IsAvailable => Unavailable() is null;
+
+    // The ONEGPU_ADAPTER value a device was last found for. Kept for the life of the process, so that asking again costs nothing.
+    static volatile string? _foundFor;
+
+    /// <summary>Why <see cref="IsAvailable"/> is false, or null when it is true.</summary>
+    // Called by published RecursiveAI.OneGpu.Backends packages, which may run with a newer version of this one: keep the signature.
+    internal static string? Unavailable()
     {
-        get
+        if (!Objc.Load())
         {
-            if (!Objc.Load())
-            {
-                return false;
-            }
+            return Unsupported;
+        }
 
-            using var pool = new Pool();
-            var device = Objc.MTLCreateSystemDefaultDevice();
-            if (device == 0)
-            {
-                return false;
-            }
+        var wanted = Environment.GetEnvironmentVariable("ONEGPU_ADAPTER") ?? "";
+        if (wanted == _foundFor)
+        {
+            return null;
+        }
 
-            Objc.objc_release(device);
-            return true;
+        using var pool = new Pool();
+        var devices = Devices();
+        try
+        {
+            // The same list and choice as CreateDevice: a command-line process can have devices and yet no system default.
+            Pick(devices, wanted);
+            _foundFor = wanted;
+            return null;
+        }
+        catch (GpuUnsupportedException e)
+        {
+            return e.Message;
+        }
+        finally
+        {
+            foreach (var d in devices)
+            {
+                Objc.objc_release(d);
+            }
         }
     }
 
+    const string Unsupported = "the Metal backend needs macOS or iOS on arm64";
+
     /// <summary>Lists the Metal devices of this machine.</summary>
-    /// <exception cref="GpuUnsupportedException">Called on Windows.</exception>
+    /// <exception cref="GpuUnsupportedException">Not macOS or iOS on arm64.</exception>
     public static IReadOnlyList<GpuAdapterInfo> EnumerateAdapters()
     {
-        RefuseWindows();
+        // False everywhere else without loading anything: see RefuseWindows.
+        if (!Objc.Load())
+        {
+            throw new GpuUnsupportedException(Unsupported);
+        }
+
         using var pool = new Pool();
         var devices = Devices();
         try
@@ -62,16 +93,10 @@ public static unsafe class MetalGpu
     {
         RefuseWindows();
         options ??= new GpuDeviceOptions();
-        if (options.Validation || options.RequireValidation)
-        {
-            // Read when the Metal framework creates its first device, so it has to be set before anything loads the framework.
-            Objc.setenv("MTL_DEBUG_LAYER", "1", 0);
-            Objc.setenv("MTL_DEBUG_LAYER_ERROR_MODE", "assert", 0);
-        }
-
+        PrepareValidation(options);
         if (!Objc.Load())
         {
-            throw new GpuUnsupportedException("the Metal backend needs macOS or iOS on arm64");
+            throw new GpuUnsupportedException(Unsupported);
         }
 
         using var pool = new Pool();
@@ -96,12 +121,23 @@ public static unsafe class MetalGpu
         return new MetalDevice(chosen, Describe(chosen), debug);
     }
 
+    // Read when the Metal framework creates its first device, so it has to be set before anything does that. Does nothing elsewhere.
+    // Called by published RecursiveAI.OneGpu.Backends packages, which may run with a newer version of this one: keep the signature.
+    internal static void PrepareValidation(GpuDeviceOptions? options)
+    {
+        if ((OperatingSystem.IsMacOS() || OperatingSystem.IsIOS()) && options is ({ Validation: true } or { RequireValidation: true }))
+        {
+            Objc.setenv("MTL_DEBUG_LAYER", "1", 0);
+            Objc.setenv("MTL_DEBUG_LAYER_ERROR_MODE", "assert", 0);
+        }
+    }
+
     // The Apple library paths are not full paths on Windows: they name files on the current drive, so nothing may reach them there.
     static void RefuseWindows()
     {
         if (OperatingSystem.IsWindows())
         {
-            throw new GpuUnsupportedException("the Metal backend needs macOS or iOS on arm64");
+            throw new GpuUnsupportedException(Unsupported);
         }
     }
 

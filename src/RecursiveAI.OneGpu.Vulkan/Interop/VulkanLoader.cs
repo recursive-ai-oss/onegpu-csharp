@@ -12,22 +12,11 @@ internal static unsafe partial class VulkanLoader
 {
     const string LibraryAlias = "onegpu-vulkan-loader";
     const string Kernel32Alias = "onegpu-kernel32";
+    internal const string EntryPoint = "vkGetInstanceProcAddr";
 
     static VulkanLoader()
     {
         NativeLibrary.SetDllImportResolver(typeof(VulkanLoader).Assembly, Resolve);
-    }
-
-    /// <summary>Whether a Vulkan loader library can be found on this machine.</summary>
-    public static bool IsAvailable()
-    {
-        if (!TryLoadLoader(out var handle))
-        {
-            return false;
-        }
-
-        NativeLibrary.Free(handle);
-        return true;
     }
 
     /// <summary>A library to try, and on Windows where the libraries it depends on may come from (null elsewhere).</summary>
@@ -92,12 +81,17 @@ internal static unsafe partial class VulkanLoader
     static bool IsFullWindowsPath(string path) =>
         path is ['\\' or '/', '\\' or '/', ..] || (path is [var drive, ':', '\\' or '/', ..] && char.IsAsciiLetter(drive));
 
-    // The one way a loader is found, so that IsAvailable and the calls that follow it agree.
-    static bool TryLoadLoader(out nint handle)
+    // The one way a loader is found, so that the availability check and the calls that follow it agree. The caller frees the handle.
+    internal static bool TryLoadLoader(out nint handle)
     {
         var windows = OperatingSystem.IsWindows();
-        var candidates = Candidates(Environment.GetEnvironmentVariable("ONEGPU_VULKAN_LIBRARY"), windows,
-            OperatingSystem.IsMacOS(), windows ? Environment.SystemDirectory : "");
+        return TryLoadFirst(Candidates(Environment.GetEnvironmentVariable("ONEGPU_VULKAN_LIBRARY"), windows,
+            OperatingSystem.IsMacOS(), windows ? Environment.SystemDirectory : ""), out handle);
+    }
+
+    // A library that loads but lacks the loader's one entry point is passed over: calling into it would end the process.
+    internal static bool TryLoadFirst(IEnumerable<Candidate> candidates, out nint handle)
+    {
         foreach (var candidate in candidates)
         {
             if (candidate.Search is { } search)
@@ -105,19 +99,44 @@ internal static unsafe partial class VulkanLoader
                 // Not NativeLibrary: when a load with search flags fails, it tries again with a search that includes the
                 // current directory and PATH. DllImportSearchPath has the values of LoadLibraryExW's flags.
                 handle = LoadLibraryEx(candidate.Library, 0, (uint)search);
-                if (handle != 0)
-                {
-                    return true;
-                }
             }
-            else if (NativeLibrary.TryLoad(candidate.Library, out handle))
+            else if (!NativeLibrary.TryLoad(candidate.Library, out handle))
+            {
+                continue;
+            }
+
+            if (handle == 0)
+            {
+                continue;
+            }
+
+            if (NativeLibrary.TryGetExport(handle, EntryPoint, out _))
             {
                 return true;
             }
+
+            NativeLibrary.Free(handle);
         }
 
         handle = 0;
         return false;
+    }
+
+    /// <summary>
+    /// An environment variable as native code, and so the loader, sees it. Outside Windows the runtime keeps its own copy of the
+    /// environment, which misses what a program has set with the C library's <c>setenv</c>.
+    /// </summary>
+    internal static string? NativeVariable(string name)
+    {
+        if (OperatingSystem.IsWindows() || !NativeLibrary.TryGetExport(NativeLibrary.GetMainProgramHandle(), "getenv", out var getenv))
+        {
+            return Environment.GetEnvironmentVariable(name);
+        }
+
+        fixed (byte* n = System.Text.Encoding.UTF8.GetBytes(name + "\0"))
+        {
+            return Marshal.PtrToStringUTF8(((delegate* unmanaged<byte*, nint>)getenv)(n));
+        }
     }
 
     static nint Resolve(string name, Assembly assembly, DllImportSearchPath? path)
@@ -146,7 +165,7 @@ internal static unsafe partial class VulkanLoader
     private static partial nint LoadLibraryEx(string library, nint reserved, uint flags);
 
     /// <summary>Finds an instance-level or global entry point (Vulkan 1.3 §4.1: vkGetInstanceProcAddr).</summary>
-    [LibraryImport(LibraryAlias, EntryPoint = "vkGetInstanceProcAddr")]
+    [LibraryImport(LibraryAlias, EntryPoint = EntryPoint)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial nint GetInstanceProcAddr(nint instance, byte* name);
 }

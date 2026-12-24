@@ -4,6 +4,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- `GpuBackends.IsAvailable` and `VulkanGpu.IsAvailable` were true on a machine with a Vulkan loader and no driver that could be used, where `CreateDevice` then failed. They are now true only when `CreateDevice` with default options would find an adapter. The first call makes a Vulkan instance, so it takes as long as the drivers take to load, and keeps it for the life of the process; the first device made afterwards takes less time, and later calls are cheap.
+- `GpuBackends.UnavailableReason` gives the actual reason (no loader, an old loader, no driver, no suitable adapter) instead of always saying that no loader was found, and is empty when the backend is available.
+- `MetalGpu.IsAvailable` asks for the same devices as `CreateDevice`, `ONEGPU_ADAPTER` included.
+- `WebGpu.IsAvailable` and `GpuBackends.IsAvailable` are false in a browser without `navigator.gpu`, as documented.
+
+### Changed
+
+- On a Mac where Metal is not available and Vulkan is, `GpuBackends` now chooses Vulkan. A backend named in `ONEGPU_BACKEND` is still used as given.
+- `MetalGpu.EnumerateAdapters` throws `GpuUnsupportedException` on every platform that `CreateDevice` refuses, not only on Windows.
+- A Vulkan adapter that lacks dynamic rendering, synchronization2 or timeline semaphores is no longer listed or chosen.
+- A library that loads but has no `vkGetInstanceProcAddr` is no longer taken for the Vulkan loader; the next candidate is tried.
+
 ## [1.3.1] - 2026-12-23
 
 ### Security
