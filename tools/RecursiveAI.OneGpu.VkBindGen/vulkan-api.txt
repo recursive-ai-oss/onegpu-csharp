@@ -125,3 +125,16 @@ type VkPhysicalDeviceCooperativeMatrixFeaturesKHR
 type VkPhysicalDeviceShaderBfloat16FeaturesKHR
 type VkCooperativeMatrixPropertiesKHR
 command vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR
+
+# Drawing: stencil, blend constants, occlusion queries, clears, resolves, robust access.
+command vkCmdSetStencilReference
+command vkCmdSetBlendConstants
+command vkCmdBeginQuery
+command vkCmdEndQuery
+command vkCmdClearColorImage
+command vkCmdClearDepthStencilImage
+command vkCmdResolveImage
+type VkPhysicalDeviceRobustness2FeaturesEXT
+command vkGetPhysicalDeviceImageFormatProperties
+command vkSignalSemaphore
+type VkPresentRegionsKHR

@@ -6,7 +6,7 @@ namespace RecursiveAI.OneGpu.Vulkan;
 /// Records commands into a pool of Vulkan command buffers. A render pass uses two buffers: one for the barriers that must precede
 /// it (they cannot be recorded inside a pass) and one for the pass itself; they are submitted in that order.
 /// </summary>
-internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
+internal sealed unsafe partial class VulkanEncoder : GpuCommandEncoder
 {
     readonly VulkanDevice _dev;
     VkCommandPool _pool;
@@ -147,6 +147,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         _dev.Check(_dev.Fns.vkResetCommandPool(_dev.Handle, _pool, 0), "vkResetCommandPool");
         _used = 0;
         Done.Clear();
+        _queries.Clear();
         _swapTouched.Clear();
         _curOpen = false;
         _stagingOrdered = false;
@@ -431,7 +432,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
             imageOffset = new VkOffset3D { x = (int)r.X, y = (int)r.Y, z = (int)r.Z },
             imageExtent = new VkExtent3D { width = r.Width, height = r.Height, depth = r.Depth },
         };
-        if (dst.Format == GpuFormat.Depth32FloatStencil8)
+        if (FormatTraits.HasDepthAndStencil(dst.Format))
         {
             regions[0].imageSubresource = AspectLayers(dst, r.MipLevel, r.Layer, VkImageAspectFlagBits.Depth);
             regions[1] = regions[0];
@@ -445,13 +446,27 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
 
     internal void CopyTextureToRaw(VulkanTexture src, uint mip, uint layer, VkBuffer staging)
     {
+        var e = LevelExtent(src, mip);
+        CopyTextureToRaw(src, new TextureRegion(mip, layer, 0, 0, 0, e.width, e.height, e.depth), staging);
+    }
+
+    internal void CopyTextureToRaw(VulkanTexture src, in TextureRegion r, VkBuffer staging)
+    {
+        var mip = r.MipLevel;
+        var layer = r.Layer;
         Barrier(src, Use.CopySource);
         OrderStagingAccess();
         var regions = stackalloc VkBufferImageCopy[2];
         var n = 1;
-        var extent = LevelExtent(src, mip);
-        regions[0] = new VkBufferImageCopy { bufferOffset = 0, imageSubresource = Layers(src, mip, layer), imageExtent = extent };
-        if (src.Format == GpuFormat.Depth32FloatStencil8)
+        var extent = new VkExtent3D { width = r.Width, height = r.Height, depth = r.Depth };
+        regions[0] = new VkBufferImageCopy
+        {
+            bufferOffset = 0,
+            imageSubresource = Layers(src, mip, layer),
+            imageOffset = new VkOffset3D { x = (int)r.X, y = (int)r.Y, z = (int)r.Z },
+            imageExtent = extent,
+        };
+        if (FormatTraits.HasDepthAndStencil(src.Format))
         {
             regions[0].imageSubresource = AspectLayers(src, mip, layer, VkImageAspectFlagBits.Depth);
             regions[1] = regions[0];
@@ -568,10 +583,50 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
             throw new ArgumentException("depth textures cannot generate mips", nameof(texture));
         }
 
+        CheckMipFormat(t.Format);
+        BlitMips(t, 0, t.MipLevels);
+    }
+
+    void CheckMipFormat(GpuFormat format)
+    {
+        var c = _dev.GetFormatCapabilities(format);
+        if (!c.Filterable || !c.BlitSource || !c.BlitDestination)
+        {
+            throw new GpuUnsupportedException($"{_dev.Adapter.Name} cannot generate mips of a {format} texture", "Filterable", $"linear blits of {format}", "not offered");
+        }
+    }
+
+    public override void GenerateMips(GpuTexture texture, uint baseMip, uint mipCount)
+    {
+        EnsureNoPass();
+        var t = (VulkanTexture)GpuChecks.Use(_dev, texture, nameof(texture));
+        if ((ulong)baseMip + mipCount > t.MipLevels)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mipCount), "the texture does not have these mip levels");
+        }
+
+        if (mipCount < 2)
+        {
+            return;
+        }
+
+        if (VkMap.IsDepth(t.Format))
+        {
+            throw new ArgumentException("depth textures cannot generate mips", nameof(texture));
+        }
+
+        CheckMipFormat(t.Format);
+        BlitMips(t, baseMip, mipCount);
+    }
+
+    void BlitMips(VulkanTexture t, uint baseMip, uint mipCount)
+    {
+
         // All levels start in the transfer-destination layout; each level is flipped to source just before it feeds the next.
         Barrier(t, Use.CopyDestination);
         var cb = Current;
-        for (var level = 1u; level < t.MipLevels; level++)
+        var last = baseMip + mipCount - 1;
+        for (var level = baseMip + 1; level <= last; level++)
         {
             LevelBarrier(cb, t, level - 1);
             var blit = new VkImageBlit
@@ -586,7 +641,14 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
             _dev.Fns.vkCmdBlitImage(cb, t.Handle, VkImageLayout.TransferSrcOptimal, t.Handle, VkImageLayout.TransferDstOptimal, 1, &blit, VkFilter.Linear);
         }
 
-        LevelBarrier(cb, t, t.MipLevels - 1);
+        // The levels that fed nothing join the others, so the whole image has one layout again.
+        for (var level = 0u; level < t.MipLevels; level++)
+        {
+            if (level < baseMip || level >= last)
+            {
+                LevelBarrier(cb, t, level);
+            }
+        }
 
         // The whole image is now a transfer source, last written by the blits.
         t.Sync = new SyncState
@@ -675,10 +737,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
                 loadOp = LoadOpOf(c.Load),
                 storeOp = c.Store == StoreOp.Store ? VkAttachmentStoreOp.Store : VkAttachmentStoreOp.DontCare,
             };
-            info.clearValue.color.float32[0] = c.ClearR;
-            info.clearValue.color.float32[1] = c.ClearG;
-            info.clearValue.color.float32[2] = c.ClearB;
-            info.clearValue.color.float32[3] = c.ClearA;
+            SetClearColor(ref info.clearValue, t.Format, c);
             if (c.Resolve is VulkanTexture r)
             {
                 if (t.SampleCount == 1 || r.SampleCount != 1)
@@ -701,6 +760,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
         }
 
         VkRenderingAttachmentInfo depthInfo = default;
+        VkRenderingAttachmentInfo stencilInfo = default;
         var hasDepth = false;
         var stencil = false;
         if (depth is { } d)
@@ -720,8 +780,12 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
                 storeOp = d.Store == StoreOp.Store ? VkAttachmentStoreOp.Store : VkAttachmentStoreOp.DontCare,
             };
             depthInfo.clearValue.depthStencil.depth = d.ClearDepth;
-            hasDepth = true;
-            stencil = t.Format == GpuFormat.Depth32FloatStencil8;
+            depthInfo.clearValue.depthStencil.stencil = d.ClearStencil;
+            stencilInfo = depthInfo;
+            stencilInfo.loadOp = LoadOpOf(d.StencilLoad ?? d.Load);
+            stencilInfo.storeOp = (d.StencilStore ?? d.Store) == StoreOp.Store ? VkAttachmentStoreOp.Store : VkAttachmentStoreOp.DontCare;
+            hasDepth = FormatTraits.HasDepth(t.Format);
+            stencil = FormatTraits.HasStencil(t.Format);
             if (first is null)
             {
                 first = t;
@@ -738,11 +802,13 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
             colorAttachmentCount = (uint)colors.Length,
             pColorAttachments = infos,
             pDepthAttachment = hasDepth ? &depthInfo : null,
-            pStencilAttachment = hasDepth && stencil ? &depthInfo : null,
+            pStencilAttachment = stencil ? &stencilInfo : null,
         };
         _dev.Fns.vkCmdBeginRendering(pass, &ri);
         _render.SetViewport(0, 0, area.width, area.height);
         _render.SetScissor(0, 0, area.width, area.height);
+        _render.SetStencilReference(0, 0);
+        _render.SetBlendConstant(0, 0, 0, 0);
         return _render;
     }
 
@@ -803,7 +869,7 @@ internal sealed unsafe class VulkanEncoder : GpuCommandEncoder
     }
 }
 
-internal sealed unsafe class VulkanRenderPass : GpuRenderPass
+internal sealed unsafe partial class VulkanRenderPass : GpuRenderPass
 {
     readonly VulkanEncoder _enc;
     VkCommandBuffer _pre, _pass;
@@ -818,6 +884,7 @@ internal sealed unsafe class VulkanRenderPass : GpuRenderPass
         _pass = pass;
         _open = true;
         _layout = null;
+        ResetQueryState();
     }
 
     void Check()
@@ -961,6 +1028,7 @@ internal sealed unsafe class VulkanRenderPass : GpuRenderPass
     public override void EndPass()
     {
         Check();
+        CheckNoOpenQuery();
         _open = false;
         _enc.EndRender(_pre, _pass);
     }

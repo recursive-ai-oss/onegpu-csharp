@@ -110,6 +110,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         var lostTimeout = ResolveLostTimeout(options.LostTimeout, info.Info.Kind);
         var dev = new VulkanDevice(info.Info, inst.HasMessenger ? new ValidationSink() : null)
         {
+            _robustRequested = options.RobustAccess,
             _lostTimeout = lostTimeout,
             _instance = inst.Handle,
             _physical = info.Physical,
@@ -187,6 +188,16 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             extTail = &fcm;
         }
 
+        var robust2 = !_robustRequested ? null
+            : info.Extensions.Contains("VK_EXT_robustness2") ? "VK_EXT_robustness2"
+            : info.Extensions.Contains("VK_KHR_robustness2") ? "VK_KHR_robustness2" : null;
+        var fr2 = new VkPhysicalDeviceRobustness2FeaturesKHR();
+        if (robust2 is not null)
+        {
+            fr2.pNext = extTail;
+            extTail = &fr2;
+        }
+
         var f13 = new VkPhysicalDeviceVulkan13Features { pNext = extTail };
         var f12 = new VkPhysicalDeviceVulkan12Features { pNext = &f13 };
         var f11 = new VkPhysicalDeviceVulkan11Features { pNext = &f12 };
@@ -214,10 +225,21 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             eTail = &ecm;
         }
 
+        // Bounds checks on every shader access, for callers that run shaders they did not write. The robustness2 guarantees build on
+        // the core feature, so they are asked for only with it.
+        var robust = _robustRequested && have.robustBufferAccess != 0;
+        var er2 = new VkPhysicalDeviceRobustness2FeaturesKHR { robustBufferAccess2 = fr2.robustBufferAccess2, robustImageAccess2 = fr2.robustImageAccess2 };
+        if (robust && robust2 is not null)
+        {
+            er2.pNext = eTail;
+            eTail = &er2;
+        }
+
         var e13 = new VkPhysicalDeviceVulkan13Features
         {
             pNext = eTail,
             dynamicRendering = 1,
+            robustImageAccess = robust ? f13.robustImageAccess : 0,
             synchronization2 = 1,
             subgroupSizeControl = f13.subgroupSizeControl,
             computeFullSubgroups = f13.computeFullSubgroups,
@@ -250,6 +272,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             storagePushConstant16 = f11.storagePushConstant16,
         };
         var e2 = new VkPhysicalDeviceFeatures2 { pNext = &e11 };
+        e2.features.robustBufferAccess = robust ? 1u : 0u;
         e2.features.shaderInt16 = have.shaderInt16;
         e2.features.shaderInt64 = have.shaderInt64;
         e2.features.shaderFloat64 = have.shaderFloat64;
@@ -287,6 +310,11 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
                 exts.Add("VK_KHR_incremental_present");
                 IncrementalPresent = true;
             }
+        }
+
+        if (robust && robust2 is not null)
+        {
+            exts.Add(robust2);
         }
 
         if (useCoopMatrix)
@@ -373,6 +401,19 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             props.limits.maxImageDimension3D,
             props.limits.maxImageArrayLayers,
             Math.Min(512u, Math.Min(props.limits.maxPerStageDescriptorSampledImages, props.limits.maxPerStageDescriptorStorageBuffers)));
+        // Devices that implement Vulkan on top of another API may lack fans, view swizzles and constant-alpha blending.
+        var complete = !info.Extensions.Contains("VK_KHR_portability_subset");
+        _caps = _caps with
+        {
+            RobustBufferAccess = robust,
+            Stencil = true,
+            BlendConstantAlpha = complete,
+            TextureSwizzle = complete,
+            TriangleFans = complete,
+            ZeroInitialization = true,
+            TextureRegionCopies = true,
+            OcclusionQueries = f12.hostQueryReset != 0,
+        };
         _caps = _caps with { Compute = QueryCompute(info, props.limits, f2.features, f11, f12, f13, nonUniform, useCoopMatrix, useBFloat16, useBFloat16 && fbf.shaderBFloat16CooperativeMatrix != 0) };
         _admission = new ShaderAdmission(_adapter.Name, new ShaderAdmission.Facts
         {
@@ -607,6 +648,7 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         GpuGraphicsPipeline => "graphics pipeline",
         GpuComputePipeline => "compute pipeline",
         GpuTimestampSet => "timestamp set",
+        GpuOcclusionQuerySet => "occlusion query set",
         _ => "object",
     };
 
@@ -866,6 +908,8 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
         }
 
         var serial = ++_serial;
+        upload?.StampQueries(serial);
+        enc.StampQueries(serial);
         EncoderSubmitted(enc, serial);
         const int MaxSwap = 8;
         var waits = stackalloc VkSemaphoreSubmitInfo[MaxSwap];
@@ -1293,12 +1337,12 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             throw new ArgumentException($"expected {expected} bytes of tightly packed texel rows for a {region.Width}x{region.Height}x{region.Depth} region, got {data.Length}", nameof(data));
         }
 
-        if (t.Format == GpuFormat.Depth32FloatStencil8)
+        if (FormatTraits.HasDepthAndStencil(t.Format))
         {
-            // Depth and stencil are separate copies: planar staging, 5 of every 8 bytes.
-            var planar = expected / 8 * 5;
+            // Depth and stencil are separate copies: planar staging, 4 bytes of depth and 1 of stencil per texel.
+            var planar = expected / BytesPerTexel(t.Format) * 5;
             AcquireUpload(planar, out var dsStaging, out var dsAt, out var dsMapped);
-            DepthStencilLayout.Split(data, new Span<byte>(dsMapped, (int)planar));
+            SplitDepthStencil(t.Format, data, new Span<byte>(dsMapped, (int)planar));
             UploadEncoder.CopyRawToTexture(dsStaging, dsAt, t, region);
             return;
         }
@@ -1354,13 +1398,13 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             throw new ArgumentException($"expected a destination of {expected} bytes for mip {mipLevel}, got {destination.Length}", nameof(destination));
         }
 
-        var st = AcquireStaging(expected, true);
+        var st = AcquireStaging(ReadStagingBytes(t.Format, expected), true);
         var enc = (VulkanEncoder)BeginCommands();
         enc.CopyTextureToRaw(t, mipLevel, layer, st.Buffer);
-        FinishReadback(enc, st, destination, t.Format == GpuFormat.Depth32FloatStencil8);
+        FinishReadback(enc, st, destination, t.Format);
     }
 
-    void FinishReadback(VulkanEncoder enc, Staging st, Span<byte> destination, bool depthStencil = false)
+    void FinishReadback(VulkanEncoder enc, Staging st, Span<byte> destination, GpuFormat format = GpuFormat.Undefined)
     {
         try
         {
@@ -1368,9 +1412,9 @@ internal sealed unsafe partial class VulkanDevice : GpuDevice
             WaitSerial(_serial);
 
             WaitPresentsAndLayers();
-            if (depthStencil)
+            if (FormatTraits.HasDepthAndStencil(format))
             {
-                DepthStencilLayout.Join(new ReadOnlySpan<byte>(st.Alloc.Mapped, destination.Length / 8 * 5), destination);
+                JoinDepthStencil(format, new ReadOnlySpan<byte>(st.Alloc.Mapped, (int)ReadStagingBytes(format, (ulong)destination.Length)), destination);
             }
             else
             {

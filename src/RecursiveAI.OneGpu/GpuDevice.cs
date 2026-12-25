@@ -124,6 +124,24 @@ public abstract partial class GpuDevice : IDisposable
     /// </summary>
     public abstract bool TryReadTimestamps(GpuTimestampSet timestamps, uint first, Span<ulong> nanoseconds);
 
+    /// <summary>What the device can do with a texture format.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The format is not a defined format.</exception>
+    /// <exception cref="GpuUnsupportedException">The backend does not answer this.</exception>
+    public virtual GpuFormatCapabilities GetFormatCapabilities(GpuFormat format) => throw new GpuUnsupportedException($"the {Backend} backend does not report format capabilities");
+
+    /// <summary>Whether vertex buffers can hold attributes of this format on this device.</summary>
+    public virtual bool SupportsVertexFormat(VertexFormat format) => format is >= VertexFormat.Float1 and <= VertexFormat.UNorm16x4;
+
+    /// <summary>Creates a set of occlusion queries, 1 to 8192.</summary>
+    /// <exception cref="GpuUnsupportedException">The device has no occlusion queries.</exception>
+    public virtual GpuOcclusionQuerySet CreateOcclusionQuerySet(uint count) => throw new GpuUnsupportedException($"the {Backend} backend has no occlusion queries", nameof(GpuCapabilities.OcclusionQueries), "occlusion queries");
+
+    /// <summary>
+    /// Reads occlusion results without waiting: each is non-zero when a sample passed. Returns false, writing nothing, while any of them has
+    /// never been recorded or its submission has not finished.
+    /// </summary>
+    public virtual bool TryReadOcclusionQueries(GpuOcclusionQuerySet queries, uint first, Span<ulong> results) => throw new GpuUnsupportedException($"the {Backend} backend has no occlusion queries", nameof(GpuCapabilities.OcclusionQueries), "occlusion queries");
+
     /// <summary>Creates a bind group for one set of a pipeline layout. Entries must cover every binding of that set.</summary>
     public abstract GpuBindGroup CreateBindGroup(GpuPipelineLayout layout, uint setIndex, ReadOnlySpan<BindGroupEntry> entries);
 
@@ -228,6 +246,13 @@ public abstract partial class GpuDevice : IDisposable
     /// <param name="destination">Receives <see cref="LevelByteSize(GpuFormat, uint, uint, uint)"/> bytes.</param>
     public abstract void ReadTexture(GpuTexture texture, uint mipLevel, uint layer, Span<byte> destination);
 
+    /// <summary>Waits for all submitted work, then copies a box of a texture into <paramref name="destination"/> with tightly packed rows.</summary>
+    /// <param name="texture">The source; it needs <see cref="TextureUsage.CopySource"/> and one sample per texel.</param>
+    /// <param name="region">The box.</param>
+    /// <param name="destination">Exactly width × height × depth texels.</param>
+    /// <exception cref="GpuUnsupportedException">The backend cannot read a region.</exception>
+    public virtual void ReadTexture(GpuTexture texture, in TextureRegion region, Span<byte> destination) => throw new GpuUnsupportedException($"the {Backend} backend cannot read a texture region", nameof(GpuCapabilities.TextureRegionCopies), "texture region reads");
+
     /// <summary>
     /// Like <see cref="ReadBuffer"/>, for backends that cannot block (the browser). Native backends complete before returning.
     /// </summary>
@@ -238,7 +263,7 @@ public abstract partial class GpuDevice : IDisposable
     }
 
     /// <summary>
-    /// Like <see cref="ReadTexture"/>, for backends that cannot block (the browser). Native backends complete before returning.
+    /// Like <see cref="ReadTexture(GpuTexture, uint, uint, Span{byte})"/>, for backends that cannot block (the browser). Native backends complete before returning.
     /// </summary>
     public virtual ValueTask ReadTextureAsync(GpuTexture texture, uint mipLevel, uint layer, Memory<byte> destination)
     {
@@ -286,7 +311,13 @@ public abstract partial class GpuDevice : IDisposable
             or GpuFormat.R32Float or GpuFormat.R32Uint or GpuFormat.Depth32Float or GpuFormat.Rg16Float
             or GpuFormat.Rg11B10Float or GpuFormat.Rgb10A2Unorm => 4,
         GpuFormat.Rgba16Float or GpuFormat.Rg32Float or GpuFormat.Depth32FloatStencil8 => 8,
-        GpuFormat.Rgba32Float => 16,
+        GpuFormat.Rgba32Float or GpuFormat.Rgba32Uint or GpuFormat.Rgba32Sint => 16,
+        GpuFormat.Stencil8 or GpuFormat.R8Snorm or GpuFormat.R8Uint or GpuFormat.R8Sint => 1,
+        GpuFormat.Rg8Snorm or GpuFormat.Rg8Uint or GpuFormat.Rg8Sint or GpuFormat.R16Uint or GpuFormat.R16Sint
+            or GpuFormat.R5G6B5Unorm or GpuFormat.Rgba4Unorm or GpuFormat.Rgb5A1Unorm => 2,
+        GpuFormat.Depth24UnormStencil8 or GpuFormat.Rgba8Snorm or GpuFormat.Rgba8Uint or GpuFormat.Rgba8Sint or GpuFormat.Rg16Uint or GpuFormat.Rg16Sint
+            or GpuFormat.R32Sint or GpuFormat.Rgb9E5Float or GpuFormat.Rgb10A2Uint => 4,
+        GpuFormat.Rgba16Uint or GpuFormat.Rgba16Sint or GpuFormat.Rg32Uint or GpuFormat.Rg32Sint => 8,
         _ => throw new ArgumentOutOfRangeException(nameof(format)),
     };
 }

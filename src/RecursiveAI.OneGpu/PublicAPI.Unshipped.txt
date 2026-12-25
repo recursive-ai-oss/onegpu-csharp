@@ -1,1 +1,234 @@
 #nullable enable
+RecursiveAI.OneGpu.BlendFactor.Constant = 11 -> RecursiveAI.OneGpu.BlendFactor
+RecursiveAI.OneGpu.BlendFactor.ConstantAlpha = 13 -> RecursiveAI.OneGpu.BlendFactor
+RecursiveAI.OneGpu.BlendFactor.OneMinusConstant = 12 -> RecursiveAI.OneGpu.BlendFactor
+RecursiveAI.OneGpu.BlendFactor.OneMinusConstantAlpha = 14 -> RecursiveAI.OneGpu.BlendFactor
+RecursiveAI.OneGpu.BlendFactor.SourceAlphaSaturated = 10 -> RecursiveAI.OneGpu.BlendFactor
+RecursiveAI.OneGpu.BufferDesc.ZeroInitialize.get -> bool
+RecursiveAI.OneGpu.BufferDesc.ZeroInitialize.init -> void
+RecursiveAI.OneGpu.ColorAttachment.IntegerClear.get -> RecursiveAI.OneGpu.GpuClearInteger?
+RecursiveAI.OneGpu.ColorAttachment.IntegerClear.init -> void
+RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.ComponentSource.Alpha = 6 -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.ComponentSource.Blue = 5 -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.ComponentSource.Green = 4 -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.ComponentSource.Identity = 0 -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.ComponentSource.One = 2 -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.ComponentSource.Red = 3 -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.ComponentSource.Zero = 1 -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.DepthAttachment.ClearStencil.get -> byte
+RecursiveAI.OneGpu.DepthAttachment.ClearStencil.init -> void
+RecursiveAI.OneGpu.DepthAttachment.StencilLoad.get -> RecursiveAI.OneGpu.LoadOp?
+RecursiveAI.OneGpu.DepthAttachment.StencilLoad.init -> void
+RecursiveAI.OneGpu.DepthAttachment.StencilStore.get -> RecursiveAI.OneGpu.StoreOp?
+RecursiveAI.OneGpu.DepthAttachment.StencilStore.init -> void
+RecursiveAI.OneGpu.DepthStencilState.Stencil.get -> RecursiveAI.OneGpu.StencilState?
+RecursiveAI.OneGpu.DepthStencilState.Stencil.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.BlendConstantAlpha.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.BlendConstantAlpha.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.OcclusionQueries.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.OcclusionQueries.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.RobustBufferAccess.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.RobustBufferAccess.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.Stencil.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.Stencil.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.TextureRegionCopies.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.TextureRegionCopies.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.TextureSwizzle.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.TextureSwizzle.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.TriangleFans.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.TriangleFans.init -> void
+RecursiveAI.OneGpu.GpuCapabilities.ZeroInitialization.get -> bool
+RecursiveAI.OneGpu.GpuCapabilities.ZeroInitialization.init -> void
+RecursiveAI.OneGpu.GpuClearInteger
+RecursiveAI.OneGpu.GpuClearInteger.A.get -> uint
+RecursiveAI.OneGpu.GpuClearInteger.A.init -> void
+RecursiveAI.OneGpu.GpuClearInteger.B.get -> uint
+RecursiveAI.OneGpu.GpuClearInteger.B.init -> void
+RecursiveAI.OneGpu.GpuClearInteger.G.get -> uint
+RecursiveAI.OneGpu.GpuClearInteger.G.init -> void
+RecursiveAI.OneGpu.GpuClearInteger.GpuClearInteger() -> void
+RecursiveAI.OneGpu.GpuClearInteger.GpuClearInteger(uint R, uint G, uint B, uint A) -> void
+RecursiveAI.OneGpu.GpuClearInteger.R.get -> uint
+RecursiveAI.OneGpu.GpuClearInteger.R.init -> void
+RecursiveAI.OneGpu.GpuDeviceOptions.RobustAccess.get -> bool
+RecursiveAI.OneGpu.GpuDeviceOptions.RobustAccess.init -> void
+RecursiveAI.OneGpu.GpuFormat.Depth24UnormStencil8 = 19 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.R16Sint = 31 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.R16Uint = 30 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.R32Sint = 36 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.R5G6B5Unorm = 41 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.R8Sint = 23 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.R8Snorm = 21 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.R8Uint = 22 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rg16Sint = 33 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rg16Uint = 32 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rg32Sint = 38 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rg32Uint = 37 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rg8Sint = 26 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rg8Snorm = 24 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rg8Uint = 25 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgb10A2Uint = 45 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgb5A1Unorm = 43 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgb9E5Float = 44 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba16Sint = 35 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba16Uint = 34 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba32Sint = 40 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba32Uint = 39 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba4Unorm = 42 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba8Sint = 29 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba8Snorm = 27 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Rgba8Uint = 28 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormat.Stencil8 = 20 -> RecursiveAI.OneGpu.GpuFormat
+RecursiveAI.OneGpu.GpuFormatCapabilities
+RecursiveAI.OneGpu.GpuFormatCapabilities.Blendable.get -> bool
+RecursiveAI.OneGpu.GpuFormatCapabilities.Blendable.init -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.BlitDestination.get -> bool
+RecursiveAI.OneGpu.GpuFormatCapabilities.BlitDestination.init -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.BlitSource.get -> bool
+RecursiveAI.OneGpu.GpuFormatCapabilities.BlitSource.init -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.Filterable.get -> bool
+RecursiveAI.OneGpu.GpuFormatCapabilities.Filterable.init -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.GpuFormatCapabilities() -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.GpuFormatCapabilities(bool Sampled, bool Filterable, bool Renderable, bool Blendable, bool Storage, bool BlitSource, bool BlitDestination, uint SampleCounts) -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.Renderable.get -> bool
+RecursiveAI.OneGpu.GpuFormatCapabilities.Renderable.init -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.SampleCounts.get -> uint
+RecursiveAI.OneGpu.GpuFormatCapabilities.SampleCounts.init -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.Sampled.get -> bool
+RecursiveAI.OneGpu.GpuFormatCapabilities.Sampled.init -> void
+RecursiveAI.OneGpu.GpuFormatCapabilities.Storage.get -> bool
+RecursiveAI.OneGpu.GpuFormatCapabilities.Storage.init -> void
+RecursiveAI.OneGpu.GpuOcclusionQuerySet
+RecursiveAI.OneGpu.GpuOcclusionQuerySet.Count.get -> uint
+RecursiveAI.OneGpu.GpuOcclusionQuerySet.Count.init -> void
+RecursiveAI.OneGpu.GpuOcclusionQuerySet.GpuOcclusionQuerySet() -> void
+RecursiveAI.OneGpu.GraphicsPipelineDesc.PrimitiveRestart.get -> bool
+RecursiveAI.OneGpu.GraphicsPipelineDesc.PrimitiveRestart.init -> void
+RecursiveAI.OneGpu.PrimitiveTopology.LineStrip = 5 -> RecursiveAI.OneGpu.PrimitiveTopology
+RecursiveAI.OneGpu.PrimitiveTopology.TriangleFan = 4 -> RecursiveAI.OneGpu.PrimitiveTopology
+RecursiveAI.OneGpu.StencilFaceState
+RecursiveAI.OneGpu.StencilFaceState.Compare.get -> RecursiveAI.OneGpu.CompareFunction
+RecursiveAI.OneGpu.StencilFaceState.Compare.init -> void
+RecursiveAI.OneGpu.StencilFaceState.DepthFailOperation.get -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilFaceState.DepthFailOperation.init -> void
+RecursiveAI.OneGpu.StencilFaceState.FailOperation.get -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilFaceState.FailOperation.init -> void
+RecursiveAI.OneGpu.StencilFaceState.PassOperation.get -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilFaceState.PassOperation.init -> void
+RecursiveAI.OneGpu.StencilFaceState.ReadMask.get -> byte
+RecursiveAI.OneGpu.StencilFaceState.ReadMask.init -> void
+RecursiveAI.OneGpu.StencilFaceState.StencilFaceState() -> void
+RecursiveAI.OneGpu.StencilFaceState.WriteMask.get -> byte
+RecursiveAI.OneGpu.StencilFaceState.WriteMask.init -> void
+RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.DecrementClamp = 4 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.DecrementWrap = 7 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.IncrementClamp = 3 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.IncrementWrap = 6 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.Invert = 5 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.Keep = 0 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.Replace = 2 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilOperation.Zero = 1 -> RecursiveAI.OneGpu.StencilOperation
+RecursiveAI.OneGpu.StencilState
+RecursiveAI.OneGpu.StencilState.Back.get -> RecursiveAI.OneGpu.StencilFaceState
+RecursiveAI.OneGpu.StencilState.Back.init -> void
+RecursiveAI.OneGpu.StencilState.Front.get -> RecursiveAI.OneGpu.StencilFaceState
+RecursiveAI.OneGpu.StencilState.Front.init -> void
+RecursiveAI.OneGpu.StencilState.StencilState() -> void
+RecursiveAI.OneGpu.TextureDesc.ZeroInitialize.get -> bool
+RecursiveAI.OneGpu.TextureDesc.ZeroInitialize.init -> void
+RecursiveAI.OneGpu.TextureLocation
+RecursiveAI.OneGpu.TextureLocation.Layer.get -> uint
+RecursiveAI.OneGpu.TextureLocation.Layer.init -> void
+RecursiveAI.OneGpu.TextureLocation.MipLevel.get -> uint
+RecursiveAI.OneGpu.TextureLocation.MipLevel.init -> void
+RecursiveAI.OneGpu.TextureLocation.TextureLocation() -> void
+RecursiveAI.OneGpu.TextureLocation.TextureLocation(uint MipLevel, uint Layer, uint X, uint Y, uint Z = 0) -> void
+RecursiveAI.OneGpu.TextureLocation.X.get -> uint
+RecursiveAI.OneGpu.TextureLocation.X.init -> void
+RecursiveAI.OneGpu.TextureLocation.Y.get -> uint
+RecursiveAI.OneGpu.TextureLocation.Y.init -> void
+RecursiveAI.OneGpu.TextureLocation.Z.get -> uint
+RecursiveAI.OneGpu.TextureLocation.Z.init -> void
+RecursiveAI.OneGpu.TextureSwizzle
+RecursiveAI.OneGpu.TextureSwizzle.A.get -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.TextureSwizzle.A.init -> void
+RecursiveAI.OneGpu.TextureSwizzle.B.get -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.TextureSwizzle.B.init -> void
+RecursiveAI.OneGpu.TextureSwizzle.G.get -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.TextureSwizzle.G.init -> void
+RecursiveAI.OneGpu.TextureSwizzle.R.get -> RecursiveAI.OneGpu.ComponentSource
+RecursiveAI.OneGpu.TextureSwizzle.R.init -> void
+RecursiveAI.OneGpu.TextureSwizzle.TextureSwizzle() -> void
+RecursiveAI.OneGpu.TextureSwizzle.TextureSwizzle(RecursiveAI.OneGpu.ComponentSource R, RecursiveAI.OneGpu.ComponentSource G, RecursiveAI.OneGpu.ComponentSource B, RecursiveAI.OneGpu.ComponentSource A) -> void
+RecursiveAI.OneGpu.TextureViewDesc.Swizzle.get -> RecursiveAI.OneGpu.TextureSwizzle
+RecursiveAI.OneGpu.TextureViewDesc.Swizzle.init -> void
+RecursiveAI.OneGpu.VertexFormat.Half1 = 59 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.Half3 = 60 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt16x1 = 47 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt16x2 = 48 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt16x3 = 49 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt16x4 = 50 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt3 = 62 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt4 = 63 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt8x1 = 25 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt8x2 = 26 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt8x3 = 27 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SInt8x4 = 28 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm10x10x10x2 = 65 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm16x1 = 39 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm16x2 = 40 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm16x3 = 41 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm16x4 = 42 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm8x1 = 18 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm8x2 = 19 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm8x3 = 20 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SNorm8x4 = 21 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled10x10x10x2 = 67 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled16x1 = 55 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled16x2 = 56 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled16x3 = 57 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled16x4 = 58 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled8x1 = 33 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled8x2 = 34 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled8x3 = 35 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.SScaled8x4 = 36 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt16x1 = 43 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt16x2 = 44 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt16x3 = 45 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt16x4 = 46 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt3 = 61 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt8x1 = 22 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt8x2 = 23 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UInt8x3 = 24 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UNorm10x10x10x2 = 64 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UNorm16x1 = 37 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UNorm16x3 = 38 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UNorm8x1 = 15 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UNorm8x2 = 16 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UNorm8x3 = 17 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled10x10x10x2 = 66 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled16x1 = 51 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled16x2 = 52 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled16x3 = 53 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled16x4 = 54 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled8x1 = 29 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled8x2 = 30 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled8x3 = 31 -> RecursiveAI.OneGpu.VertexFormat
+RecursiveAI.OneGpu.VertexFormat.UScaled8x4 = 32 -> RecursiveAI.OneGpu.VertexFormat
+virtual RecursiveAI.OneGpu.GpuCommandEncoder.BlitTexture(RecursiveAI.OneGpu.GpuTexture! source, in RecursiveAI.OneGpu.TextureRegion sourceRegion, RecursiveAI.OneGpu.GpuTexture! destination, in RecursiveAI.OneGpu.TextureRegion destinationRegion, RecursiveAI.OneGpu.FilterMode filter, bool flipX, bool flipY) -> void
+virtual RecursiveAI.OneGpu.GpuCommandEncoder.CopyBufferToTextureRegion(RecursiveAI.OneGpu.GpuBuffer! source, ulong sourceOffset, uint bytesPerRow, RecursiveAI.OneGpu.GpuTexture! destination, in RecursiveAI.OneGpu.TextureRegion destinationRegion) -> void
+virtual RecursiveAI.OneGpu.GpuCommandEncoder.CopyTextureRegion(RecursiveAI.OneGpu.GpuTexture! source, in RecursiveAI.OneGpu.TextureRegion sourceRegion, RecursiveAI.OneGpu.GpuTexture! destination, in RecursiveAI.OneGpu.TextureLocation destinationLocation) -> void
+virtual RecursiveAI.OneGpu.GpuCommandEncoder.CopyTextureRegionToBuffer(RecursiveAI.OneGpu.GpuTexture! source, in RecursiveAI.OneGpu.TextureRegion sourceRegion, RecursiveAI.OneGpu.GpuBuffer! destination, ulong destinationOffset, uint bytesPerRow) -> void
+virtual RecursiveAI.OneGpu.GpuCommandEncoder.GenerateMips(RecursiveAI.OneGpu.GpuTexture! texture, uint baseMip, uint mipCount) -> void
+virtual RecursiveAI.OneGpu.GpuCommandEncoder.ResolveTexture(RecursiveAI.OneGpu.GpuTexture! source, in RecursiveAI.OneGpu.TextureRegion sourceRegion, RecursiveAI.OneGpu.GpuTexture! destination, in RecursiveAI.OneGpu.TextureLocation destinationLocation) -> void
+virtual RecursiveAI.OneGpu.GpuDevice.CreateOcclusionQuerySet(uint count) -> RecursiveAI.OneGpu.GpuOcclusionQuerySet!
+virtual RecursiveAI.OneGpu.GpuDevice.GetFormatCapabilities(RecursiveAI.OneGpu.GpuFormat format) -> RecursiveAI.OneGpu.GpuFormatCapabilities
+virtual RecursiveAI.OneGpu.GpuDevice.ReadTexture(RecursiveAI.OneGpu.GpuTexture! texture, in RecursiveAI.OneGpu.TextureRegion region, System.Span<byte> destination) -> void
+virtual RecursiveAI.OneGpu.GpuDevice.SupportsVertexFormat(RecursiveAI.OneGpu.VertexFormat format) -> bool
+virtual RecursiveAI.OneGpu.GpuDevice.TryReadOcclusionQueries(RecursiveAI.OneGpu.GpuOcclusionQuerySet! queries, uint first, System.Span<ulong> results) -> bool
+virtual RecursiveAI.OneGpu.GpuRenderPass.BeginOcclusionQuery(RecursiveAI.OneGpu.GpuOcclusionQuerySet! queries, uint index) -> void
+virtual RecursiveAI.OneGpu.GpuRenderPass.EndOcclusionQuery() -> void
+virtual RecursiveAI.OneGpu.GpuRenderPass.SetBlendConstant(float r, float g, float b, float a) -> void
+virtual RecursiveAI.OneGpu.GpuRenderPass.SetStencilReference(uint front, uint back) -> void

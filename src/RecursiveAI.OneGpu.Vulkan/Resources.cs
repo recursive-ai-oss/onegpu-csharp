@@ -120,10 +120,16 @@ internal sealed unsafe class VulkanTexture : GpuTexture, IRetirable
             throw new ArgumentException("cube views need a cube texture", nameof(desc));
         }
 
-        var aspect = (Usage & TextureUsage.Sampled) != 0 && VkMap.IsDepth(Format) ? VkImageAspectFlagBits.Depth : Aspect;
+        var aspect = (Usage & TextureUsage.Sampled) != 0 && VkMap.IsDepth(Format) ? VkMap.SampledAspect(Format) : Aspect;
+        if (d.Swizzle != default && !_dev.Capabilities.TextureSwizzle)
+        {
+            throw new GpuUnsupportedException($"{_dev.Adapter.Name} cannot swizzle texture channels", nameof(GpuCapabilities.TextureSwizzle), "texture view swizzles");
+        }
+
         var ci = new VkImageViewCreateInfo
         {
             image = Handle,
+            components = new VkComponentMapping { r = VkMap.Component(d.Swizzle.R), g = VkMap.Component(d.Swizzle.G), b = VkMap.Component(d.Swizzle.B), a = VkMap.Component(d.Swizzle.A) },
             viewType = VkMap.ViewType(kind),
             format = VkMap.Format(Format),
             subresourceRange = new VkImageSubresourceRange { aspectMask = aspect, baseMipLevel = d.BaseMip, levelCount = levels, baseArrayLayer = d.BaseLayer, layerCount = layers },

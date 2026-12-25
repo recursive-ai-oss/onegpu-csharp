@@ -26,7 +26,16 @@ internal sealed unsafe partial class VulkanDevice
             throw new GpuUnsupportedException($"a buffer of {desc.Size} bytes is larger than {Adapter.Name} allows", nameof(GpuComputeCapabilities.MaxBufferBytes), $"at most {largest} bytes", $"{desc.Size} bytes requested");
         }
 
-        var ci = new VkBufferCreateInfo { size = desc.Size, usage = VkMap.BufferUsage(desc.Usage), sharingMode = VkSharingMode.Exclusive };
+        // A zero fill writes whole words, so a zeroed buffer is padded to one; Size stays what was asked for.
+        var bufferUsage = VkMap.BufferUsage(desc.Usage);
+        var size = desc.Size;
+        if (desc.ZeroInitialize)
+        {
+            bufferUsage |= VkBufferUsageFlagBits.TransferDst;
+            size = checked(size + 3) & ~3UL;
+        }
+
+        var ci = new VkBufferCreateInfo { size = size, usage = bufferUsage, sharingMode = VkSharingMode.Exclusive };
         VkBuffer buf;
         Check(Fns.vkCreateBuffer(Handle, &ci, null, &buf), "vkCreateBuffer");
         Own(VkObjectType.Buffer, (ulong)buf.Value);
@@ -45,7 +54,13 @@ internal sealed unsafe partial class VulkanDevice
         }
 
         Check(Fns.vkBindBufferMemory(Handle, buf, alloc.Memory, alloc.Offset), "vkBindBufferMemory");
-        return Track(new VulkanBuffer(this, buf, alloc, desc));
+        var buffer = Track(new VulkanBuffer(this, buf, alloc, desc));
+        if (desc.ZeroInitialize)
+        {
+            UploadEncoder.ClearToZero(buffer);
+        }
+
+        return buffer;
     }
 
     public override GpuTexture CreateTexture(in TextureDesc desc)
@@ -132,6 +147,11 @@ internal sealed unsafe partial class VulkanDevice
             usage |= VkImageUsageFlagBits.TransferDst;
         }
 
+        if (desc.ZeroInitialize)
+        {
+            usage |= VkImageUsageFlagBits.TransferDst;
+        }
+
         if (desc.MipLevels > 1)
         {
             // Mip generation blits between levels of the same image.
@@ -176,13 +196,19 @@ internal sealed unsafe partial class VulkanDevice
         var aspect = VkMap.Aspect(desc.Format);
         if ((desc.Usage & TextureUsage.Sampled) != 0 && depth)
         {
-            aspect = VkImageAspectFlagBits.Depth;
+            aspect = VkMap.SampledAspect(desc.Format);
         }
 
         // Copy-only textures have no shader or attachment use, and Vulkan rejects views of such images.
         var needsView = (usage & (VkImageUsageFlagBits.Sampled | VkImageUsageFlagBits.Storage | VkImageUsageFlagBits.ColorAttachment | VkImageUsageFlagBits.DepthStencilAttachment)) != 0;
         var view = needsView ? CreateView(image, desc.Format, aspect, desc.MipLevels, desc.ArrayLayers, desc.Dimension) : default;
-        return Track(new VulkanTexture(this, image, view, alloc, desc, false));
+        var texture = Track(new VulkanTexture(this, image, view, alloc, desc, false));
+        if (desc.ZeroInitialize)
+        {
+            UploadEncoder.ClearToZero(texture);
+        }
+
+        return texture;
     }
 
     /// <summary>
@@ -612,6 +638,11 @@ internal sealed unsafe partial class VulkanDevice
                                 throw new ArgumentException($"texture at binding {d.Binding} lacks TextureUsage.{need}", nameof(entries));
                             }
 
+                            if (d.Kind == ResourceKind.StorageTexture && (e.View?.Swizzle ?? default) != default)
+                            {
+                                throw new ArgumentException($"binding {d.Binding} is a storage texture, which cannot have a swizzle", nameof(entries));
+                            }
+
                             ii[k] = new VkDescriptorImageInfo
                             {
                                 imageView = t.ShaderView(e.View),
@@ -707,6 +738,11 @@ internal sealed unsafe partial class VulkanDevice
             bindings[i] = new VkVertexInputBindingDescription { binding = (uint)i, stride = vb.Stride, inputRate = vb.StepMode == VertexStepMode.Instance ? VkVertexInputRate.Instance : VkVertexInputRate.Vertex };
             foreach (var a in vb.Attributes.Span)
             {
+                if (!SupportsVertexFormat(a.Format))
+                {
+                    throw new GpuUnsupportedException($"{Adapter.Name} cannot read vertex attributes of format {a.Format}", "VertexFormat", a.Format.ToString(), "not offered");
+                }
+
                 attrs[ai++] = new VkVertexInputAttributeDescription { location = a.Location, binding = (uint)i, format = VkMap.Vertex(a.Format), offset = a.Offset };
             }
         }
@@ -725,8 +761,13 @@ internal sealed unsafe partial class VulkanDevice
                 PrimitiveTopology.TriangleList => VkPrimitiveTopology.TriangleList,
                 PrimitiveTopology.TriangleStrip => VkPrimitiveTopology.TriangleStrip,
                 PrimitiveTopology.LineList => VkPrimitiveTopology.LineList,
+                PrimitiveTopology.LineStrip => VkPrimitiveTopology.LineStrip,
+                PrimitiveTopology.TriangleFan when _caps.TriangleFans => VkPrimitiveTopology.TriangleFan,
+                PrimitiveTopology.TriangleFan => throw new GpuUnsupportedException($"{Adapter.Name} has no triangle fans", nameof(GpuCapabilities.TriangleFans), "triangle fans"),
                 _ => VkPrimitiveTopology.PointList,
             },
+            // Restarting a list needs an extension, so the request only applies to strips and fans.
+            primitiveRestartEnable = desc.PrimitiveRestart && desc.Topology is PrimitiveTopology.TriangleStrip or PrimitiveTopology.LineStrip or PrimitiveTopology.TriangleFan ? 1u : 0u,
         };
         var viewport = new VkPipelineViewportStateCreateInfo { viewportCount = 1, scissorCount = 1 };
         var raster = new VkPipelineRasterizationStateCreateInfo
@@ -762,6 +803,7 @@ internal sealed unsafe partial class VulkanDevice
             };
             if (t.Blend is { } bs)
             {
+                CheckBlend(t.Format, bs);
                 st.blendEnable = 1;
                 st.srcColorBlendFactor = VkMap.Factor(bs.Color.Source);
                 st.dstColorBlendFactor = VkMap.Factor(bs.Color.Destination);
@@ -779,8 +821,10 @@ internal sealed unsafe partial class VulkanDevice
         var rendering = new VkPipelineRenderingCreateInfo { colorAttachmentCount = (uint)colorCount, pColorAttachmentFormats = formats };
         if (desc.DepthStencil is { } dss)
         {
-            ds.depthTestEnable = 1;
-            ds.depthWriteEnable = dss.DepthWrite ? 1u : 0;
+            var hasDepth = FormatTraits.HasDepth(dss.Format);
+            var hasStencil = FormatTraits.HasStencil(dss.Format);
+            ds.depthTestEnable = hasDepth ? 1u : 0;
+            ds.depthWriteEnable = hasDepth && dss.DepthWrite ? 1u : 0;
             ds.depthCompareOp = VkMap.Compare(dss.DepthCompare);
             if (dss.DepthBias != 0 || dss.DepthBiasSlopeScale != 0)
             {
@@ -795,15 +839,24 @@ internal sealed unsafe partial class VulkanDevice
                 raster.depthBiasClamp = dss.DepthBiasClamp;
             }
 
-            rendering.depthAttachmentFormat = VkMap.Format(dss.Format);
-            if (dss.Format == GpuFormat.Depth32FloatStencil8)
+            if (dss.Stencil is { } stencil)
             {
-                rendering.stencilAttachmentFormat = VkFormat.D32SfloatS8Uint;
+                if (!hasStencil)
+                {
+                    throw new ArgumentException($"stencil testing needs a format with a stencil channel, not {dss.Format}", nameof(desc));
+                }
+
+                ds.stencilTestEnable = 1;
+                ds.front = VkMap.Face(stencil.Front);
+                ds.back = VkMap.Face(stencil.Back);
             }
+
+            rendering.depthAttachmentFormat = hasDepth ? VkMap.Format(dss.Format) : VkFormat.Undefined;
+            rendering.stencilAttachmentFormat = hasStencil ? VkMap.Format(dss.Format) : VkFormat.Undefined;
         }
 
-        var dyn = stackalloc VkDynamicState[2] { VkDynamicState.Viewport, VkDynamicState.Scissor };
-        var dynamic = new VkPipelineDynamicStateCreateInfo { dynamicStateCount = 2, pDynamicStates = dyn };
+        var dyn = stackalloc VkDynamicState[4] { VkDynamicState.Viewport, VkDynamicState.Scissor, VkDynamicState.BlendConstants, VkDynamicState.StencilReference };
+        var dynamic = new VkPipelineDynamicStateCreateInfo { dynamicStateCount = 4, pDynamicStates = dyn };
 
         var ci = new VkGraphicsPipelineCreateInfo
         {

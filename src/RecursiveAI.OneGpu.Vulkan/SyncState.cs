@@ -7,6 +7,7 @@ internal enum Use
 {
     CopySource,
     CopyDestination,
+    CopyBoth,
     Sampled,
     StorageRead,
     StorageWrite,
@@ -47,6 +48,13 @@ internal struct SyncState
                 stage = VkPipelineStageFlagBits2.AllTransfer;
                 access = VkAccessFlagBits2.TransferWrite;
                 layout = VkImageLayout.TransferDstOptimal;
+                write = true;
+                break;
+            case Use.CopyBoth:
+                // A copy inside one texture: one layout has to serve both ends.
+                stage = VkPipelineStageFlagBits2.AllTransfer;
+                access = VkAccessFlagBits2.TransferRead | VkAccessFlagBits2.TransferWrite;
+                layout = VkImageLayout.General;
                 write = true;
                 break;
             case Use.Sampled:

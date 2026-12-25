@@ -1568,6 +1568,14 @@ internal enum VkSharingMode : int
     Concurrent = 1,
 }
 
+[Flags]
+internal enum VkStencilFaceFlagBits : uint
+{
+    Front = 1,
+    Back = 2,
+    FrontAndBack = 3,
+}
+
 internal enum VkStencilOp : int
 {
     Keep = 0,
@@ -3274,16 +3282,6 @@ internal unsafe struct VkExtent3D
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct VkImageFormatProperties
-{
-    public VkExtent3D maxExtent;
-    public uint maxMipLevels;
-    public uint maxArrayLayers;
-    public VkSampleCountFlagBits sampleCounts;
-    public ulong maxResourceSize;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VkFormatProperties
 {
     public VkFormatFeatureFlagBits linearTilingFeatures;
@@ -3357,6 +3355,16 @@ internal unsafe struct VkImageCreateInfo
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkImageFormatProperties
+{
+    public VkExtent3D maxExtent;
+    public uint maxMipLevels;
+    public uint maxArrayLayers;
+    public VkSampleCountFlagBits sampleCounts;
+    public ulong maxResourceSize;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VkImageMemoryBarrier2
 {
     public VkStructureType sType;
@@ -3372,6 +3380,16 @@ internal unsafe struct VkImageMemoryBarrier2
     public VkImage image;
     public VkImageSubresourceRange subresourceRange;
     public VkImageMemoryBarrier2() { sType = VkStructureType.ImageMemoryBarrier2; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkImageResolve
+{
+    public VkImageSubresourceLayers srcSubresource;
+    public VkOffset3D srcOffset;
+    public VkImageSubresourceLayers dstSubresource;
+    public VkOffset3D dstOffset;
+    public VkExtent3D extent;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -3730,6 +3748,17 @@ internal unsafe struct VkPhysicalDeviceProperties2
     public void* pNext;
     public VkPhysicalDeviceProperties properties;
     public VkPhysicalDeviceProperties2() { sType = VkStructureType.PhysicalDeviceProperties2; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkPhysicalDeviceRobustness2FeaturesKHR
+{
+    public VkStructureType sType;
+    public void* pNext;
+    public uint robustBufferAccess2;
+    public uint robustImageAccess2;
+    public uint nullDescriptor;
+    public VkPhysicalDeviceRobustness2FeaturesKHR() { sType = VkStructureType.PhysicalDeviceRobustness2Features; }
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -4135,14 +4164,6 @@ internal unsafe struct VkPresentInfoKHR
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct VkRectLayerKHR
-{
-    public VkOffset2D offset;
-    public VkExtent2D extent;
-    public uint layer;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VkPresentRegionKHR
 {
     public uint rectangleCount;
@@ -4193,6 +4214,14 @@ internal unsafe struct VkRect2D
 {
     public VkOffset2D offset;
     public VkExtent2D extent;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkRectLayerKHR
+{
+    public VkOffset2D offset;
+    public VkExtent2D extent;
+    public uint layer;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -4261,6 +4290,16 @@ internal unsafe struct VkSemaphoreCreateInfo
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct VkSemaphoreSignalInfo
+{
+    public VkStructureType sType;
+    public void* pNext;
+    public VkSemaphore semaphore;
+    public ulong value;
+    public VkSemaphoreSignalInfo() { sType = VkStructureType.SemaphoreSignalInfo; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct VkSemaphoreSubmitInfo
 {
     public VkStructureType sType;
@@ -4280,16 +4319,6 @@ internal unsafe struct VkSemaphoreTypeCreateInfo
     public VkSemaphoreType semaphoreType;
     public ulong initialValue;
     public VkSemaphoreTypeCreateInfo() { sType = VkStructureType.SemaphoreTypeCreateInfo; }
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal unsafe struct VkSemaphoreSignalInfo
-{
-    public VkStructureType sType;
-    public void* pNext;
-    public VkSemaphore semaphore;
-    public ulong value;
-    public VkSemaphoreSignalInfo() { sType = VkStructureType.SemaphoreSignalInfo; }
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -4575,12 +4604,15 @@ internal sealed unsafe class VkDeviceFns
     public delegate* unmanaged<VkDevice, VkBuffer, VkDeviceMemory, ulong, VkResult> vkBindBufferMemory;
     public delegate* unmanaged<VkDevice, VkImage, VkDeviceMemory, ulong, VkResult> vkBindImageMemory;
     public delegate* unmanaged<VkCommandBuffer, VkDebugUtilsLabelEXT*, void> vkCmdBeginDebugUtilsLabelEXT;
+    public delegate* unmanaged<VkCommandBuffer, VkQueryPool, uint, VkQueryControlFlagBits, void> vkCmdBeginQuery;
     public delegate* unmanaged<VkCommandBuffer, VkRenderingInfo*, void> vkCmdBeginRendering;
     public delegate* unmanaged<VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uint, uint, VkDescriptorSet*, uint, uint*, void> vkCmdBindDescriptorSets;
     public delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, VkIndexType, void> vkCmdBindIndexBuffer;
     public delegate* unmanaged<VkCommandBuffer, VkPipelineBindPoint, VkPipeline, void> vkCmdBindPipeline;
     public delegate* unmanaged<VkCommandBuffer, uint, uint, VkBuffer*, ulong*, void> vkCmdBindVertexBuffers;
     public delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageBlit*, VkFilter, void> vkCmdBlitImage;
+    public delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkClearColorValue*, uint, VkImageSubresourceRange*, void> vkCmdClearColorImage;
+    public delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkClearDepthStencilValue*, uint, VkImageSubresourceRange*, void> vkCmdClearDepthStencilImage;
     public delegate* unmanaged<VkCommandBuffer, VkBuffer, VkBuffer, uint, VkBufferCopy*, void> vkCmdCopyBuffer;
     public delegate* unmanaged<VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint, VkBufferImageCopy*, void> vkCmdCopyBufferToImage;
     public delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageCopy*, void> vkCmdCopyImage;
@@ -4592,12 +4624,16 @@ internal sealed unsafe class VkDeviceFns
     public delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, uint, uint, void> vkCmdDrawIndexedIndirect;
     public delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, uint, uint, void> vkCmdDrawIndirect;
     public delegate* unmanaged<VkCommandBuffer, void> vkCmdEndDebugUtilsLabelEXT;
+    public delegate* unmanaged<VkCommandBuffer, VkQueryPool, uint, void> vkCmdEndQuery;
     public delegate* unmanaged<VkCommandBuffer, void> vkCmdEndRendering;
     public delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, ulong, uint, void> vkCmdFillBuffer;
     public delegate* unmanaged<VkCommandBuffer, VkDependencyInfo*, void> vkCmdPipelineBarrier2;
     public delegate* unmanaged<VkCommandBuffer, VkPipelineLayout, VkShaderStageFlagBits, uint, uint, void*, void> vkCmdPushConstants;
     public delegate* unmanaged<VkCommandBuffer, VkQueryPool, uint, uint, void> vkCmdResetQueryPool;
+    public delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageResolve*, void> vkCmdResolveImage;
+    public delegate* unmanaged<VkCommandBuffer, float*, void> vkCmdSetBlendConstants;
     public delegate* unmanaged<VkCommandBuffer, uint, uint, VkRect2D*, void> vkCmdSetScissor;
+    public delegate* unmanaged<VkCommandBuffer, VkStencilFaceFlagBits, uint, void> vkCmdSetStencilReference;
     public delegate* unmanaged<VkCommandBuffer, uint, uint, VkViewport*, void> vkCmdSetViewport;
     public delegate* unmanaged<VkCommandBuffer, VkPipelineStageFlagBits2, VkQueryPool, uint, void> vkCmdWriteTimestamp2;
     public delegate* unmanaged<VkDevice, VkBufferCreateInfo*, VkAllocationCallbacks*, VkBuffer*, VkResult> vkCreateBuffer;
@@ -4646,9 +4682,9 @@ internal sealed unsafe class VkDeviceFns
     public delegate* unmanaged<VkQueue, VkResult> vkQueueWaitIdle;
     public delegate* unmanaged<VkDevice, VkCommandPool, VkCommandPoolResetFlagBits, VkResult> vkResetCommandPool;
     public delegate* unmanaged<VkDevice, VkQueryPool, uint, uint, void> vkResetQueryPool;
+    public delegate* unmanaged<VkDevice, VkSemaphoreSignalInfo*, VkResult> vkSignalSemaphore;
     public delegate* unmanaged<VkDevice, VkDeviceMemory, void> vkUnmapMemory;
     public delegate* unmanaged<VkDevice, uint, VkWriteDescriptorSet*, uint, VkCopyDescriptorSet*, void> vkUpdateDescriptorSets;
-    public delegate* unmanaged<VkDevice, VkSemaphoreSignalInfo*, VkResult> vkSignalSemaphore;
     public delegate* unmanaged<VkDevice, VkSemaphoreWaitInfo*, ulong, VkResult> vkWaitSemaphores;
     public void Load(nint handle, delegate* unmanaged<nint, byte*, nint> get)
     {
@@ -4660,12 +4696,15 @@ internal sealed unsafe class VkDeviceFns
         vkBindBufferMemory = (delegate* unmanaged<VkDevice, VkBuffer, VkDeviceMemory, ulong, VkResult>)get(handle, "vkBindBufferMemory\0"u8.GetPointer());
         vkBindImageMemory = (delegate* unmanaged<VkDevice, VkImage, VkDeviceMemory, ulong, VkResult>)get(handle, "vkBindImageMemory\0"u8.GetPointer());
         vkCmdBeginDebugUtilsLabelEXT = (delegate* unmanaged<VkCommandBuffer, VkDebugUtilsLabelEXT*, void>)get(handle, "vkCmdBeginDebugUtilsLabelEXT\0"u8.GetPointer());
+        vkCmdBeginQuery = (delegate* unmanaged<VkCommandBuffer, VkQueryPool, uint, VkQueryControlFlagBits, void>)get(handle, "vkCmdBeginQuery\0"u8.GetPointer());
         vkCmdBeginRendering = (delegate* unmanaged<VkCommandBuffer, VkRenderingInfo*, void>)get(handle, "vkCmdBeginRendering\0"u8.GetPointer());
         vkCmdBindDescriptorSets = (delegate* unmanaged<VkCommandBuffer, VkPipelineBindPoint, VkPipelineLayout, uint, uint, VkDescriptorSet*, uint, uint*, void>)get(handle, "vkCmdBindDescriptorSets\0"u8.GetPointer());
         vkCmdBindIndexBuffer = (delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, VkIndexType, void>)get(handle, "vkCmdBindIndexBuffer\0"u8.GetPointer());
         vkCmdBindPipeline = (delegate* unmanaged<VkCommandBuffer, VkPipelineBindPoint, VkPipeline, void>)get(handle, "vkCmdBindPipeline\0"u8.GetPointer());
         vkCmdBindVertexBuffers = (delegate* unmanaged<VkCommandBuffer, uint, uint, VkBuffer*, ulong*, void>)get(handle, "vkCmdBindVertexBuffers\0"u8.GetPointer());
         vkCmdBlitImage = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageBlit*, VkFilter, void>)get(handle, "vkCmdBlitImage\0"u8.GetPointer());
+        vkCmdClearColorImage = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkClearColorValue*, uint, VkImageSubresourceRange*, void>)get(handle, "vkCmdClearColorImage\0"u8.GetPointer());
+        vkCmdClearDepthStencilImage = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkClearDepthStencilValue*, uint, VkImageSubresourceRange*, void>)get(handle, "vkCmdClearDepthStencilImage\0"u8.GetPointer());
         vkCmdCopyBuffer = (delegate* unmanaged<VkCommandBuffer, VkBuffer, VkBuffer, uint, VkBufferCopy*, void>)get(handle, "vkCmdCopyBuffer\0"u8.GetPointer());
         vkCmdCopyBufferToImage = (delegate* unmanaged<VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint, VkBufferImageCopy*, void>)get(handle, "vkCmdCopyBufferToImage\0"u8.GetPointer());
         vkCmdCopyImage = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageCopy*, void>)get(handle, "vkCmdCopyImage\0"u8.GetPointer());
@@ -4677,12 +4716,16 @@ internal sealed unsafe class VkDeviceFns
         vkCmdDrawIndexedIndirect = (delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, uint, uint, void>)get(handle, "vkCmdDrawIndexedIndirect\0"u8.GetPointer());
         vkCmdDrawIndirect = (delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, uint, uint, void>)get(handle, "vkCmdDrawIndirect\0"u8.GetPointer());
         vkCmdEndDebugUtilsLabelEXT = (delegate* unmanaged<VkCommandBuffer, void>)get(handle, "vkCmdEndDebugUtilsLabelEXT\0"u8.GetPointer());
+        vkCmdEndQuery = (delegate* unmanaged<VkCommandBuffer, VkQueryPool, uint, void>)get(handle, "vkCmdEndQuery\0"u8.GetPointer());
         vkCmdEndRendering = (delegate* unmanaged<VkCommandBuffer, void>)get(handle, "vkCmdEndRendering\0"u8.GetPointer());
         vkCmdFillBuffer = (delegate* unmanaged<VkCommandBuffer, VkBuffer, ulong, ulong, uint, void>)get(handle, "vkCmdFillBuffer\0"u8.GetPointer());
         vkCmdPipelineBarrier2 = (delegate* unmanaged<VkCommandBuffer, VkDependencyInfo*, void>)get(handle, "vkCmdPipelineBarrier2\0"u8.GetPointer());
         vkCmdPushConstants = (delegate* unmanaged<VkCommandBuffer, VkPipelineLayout, VkShaderStageFlagBits, uint, uint, void*, void>)get(handle, "vkCmdPushConstants\0"u8.GetPointer());
         vkCmdResetQueryPool = (delegate* unmanaged<VkCommandBuffer, VkQueryPool, uint, uint, void>)get(handle, "vkCmdResetQueryPool\0"u8.GetPointer());
+        vkCmdResolveImage = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageResolve*, void>)get(handle, "vkCmdResolveImage\0"u8.GetPointer());
+        vkCmdSetBlendConstants = (delegate* unmanaged<VkCommandBuffer, float*, void>)get(handle, "vkCmdSetBlendConstants\0"u8.GetPointer());
         vkCmdSetScissor = (delegate* unmanaged<VkCommandBuffer, uint, uint, VkRect2D*, void>)get(handle, "vkCmdSetScissor\0"u8.GetPointer());
+        vkCmdSetStencilReference = (delegate* unmanaged<VkCommandBuffer, VkStencilFaceFlagBits, uint, void>)get(handle, "vkCmdSetStencilReference\0"u8.GetPointer());
         vkCmdSetViewport = (delegate* unmanaged<VkCommandBuffer, uint, uint, VkViewport*, void>)get(handle, "vkCmdSetViewport\0"u8.GetPointer());
         vkCmdWriteTimestamp2 = (delegate* unmanaged<VkCommandBuffer, VkPipelineStageFlagBits2, VkQueryPool, uint, void>)get(handle, "vkCmdWriteTimestamp2\0"u8.GetPointer());
         vkCreateBuffer = (delegate* unmanaged<VkDevice, VkBufferCreateInfo*, VkAllocationCallbacks*, VkBuffer*, VkResult>)get(handle, "vkCreateBuffer\0"u8.GetPointer());
@@ -4731,9 +4774,9 @@ internal sealed unsafe class VkDeviceFns
         vkQueueWaitIdle = (delegate* unmanaged<VkQueue, VkResult>)get(handle, "vkQueueWaitIdle\0"u8.GetPointer());
         vkResetCommandPool = (delegate* unmanaged<VkDevice, VkCommandPool, VkCommandPoolResetFlagBits, VkResult>)get(handle, "vkResetCommandPool\0"u8.GetPointer());
         vkResetQueryPool = (delegate* unmanaged<VkDevice, VkQueryPool, uint, uint, void>)get(handle, "vkResetQueryPool\0"u8.GetPointer());
+        vkSignalSemaphore = (delegate* unmanaged<VkDevice, VkSemaphoreSignalInfo*, VkResult>)get(handle, "vkSignalSemaphore\0"u8.GetPointer());
         vkUnmapMemory = (delegate* unmanaged<VkDevice, VkDeviceMemory, void>)get(handle, "vkUnmapMemory\0"u8.GetPointer());
         vkUpdateDescriptorSets = (delegate* unmanaged<VkDevice, uint, VkWriteDescriptorSet*, uint, VkCopyDescriptorSet*, void>)get(handle, "vkUpdateDescriptorSets\0"u8.GetPointer());
-        vkSignalSemaphore = (delegate* unmanaged<VkDevice, VkSemaphoreSignalInfo*, VkResult>)get(handle, "vkSignalSemaphore\0"u8.GetPointer());
         vkWaitSemaphores = (delegate* unmanaged<VkDevice, VkSemaphoreWaitInfo*, ulong, VkResult>)get(handle, "vkWaitSemaphores\0"u8.GetPointer());
     }
 }

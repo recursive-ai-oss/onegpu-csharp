@@ -31,6 +31,11 @@ public readonly record struct PushConstantRange(uint Size, ShaderStage Stages);
 /// <param name="Usage">Every use the buffer will have, combined: a vertex buffer you upload to is <c>Vertex | CopyDestination</c>. A use not listed here is a validation error.</param>
 public readonly record struct BufferDesc(ulong Size, BufferUsage Usage)
 {
+    /// <summary>
+    /// Every byte reads as zero until it is written. Contents are otherwise undefined. Needs <see cref="GpuCapabilities.ZeroInitialization"/>.
+    /// </summary>
+    public bool ZeroInitialize { get; init; }
+
     /// <summary>Optional name shown in debugging tools.</summary>
     public string? Label { get; init; }
 }
@@ -59,6 +64,11 @@ public readonly record struct TextureDesc(uint Width, uint Height, GpuFormat For
 
     /// <summary>Samples per texel for multisampled render targets (1, 2, 4 or 8).</summary>
     public uint SampleCount { get; init; } = 1;
+
+    /// <summary>
+    /// Every level and layer reads as zero until it is written. Contents are otherwise undefined. Needs <see cref="GpuCapabilities.ZeroInitialization"/>.
+    /// </summary>
+    public bool ZeroInitialize { get; init; }
 
     /// <summary>Optional name shown in debugging tools.</summary>
     public string? Label { get; init; }
@@ -170,6 +180,12 @@ public readonly record struct DepthStencilState(GpuFormat Format)
 
     /// <summary>Largest absolute offset applied; 0 means no limit. Needs <see cref="GpuCapabilities.DepthBiasClamp"/> when non-zero.</summary>
     public float DepthBiasClamp { get; init; }
+
+    /// <summary>
+    /// Stencil testing, or null for none. Needs a format with a stencil channel. To test stencil without depth, set
+    /// <see cref="DepthCompare"/> to <c>Always</c> and <see cref="DepthWrite"/> to false; with <see cref="GpuFormat.Stencil8"/> both are ignored.
+    /// </summary>
+    public StencilState? Stencil { get; init; }
 }
 
 /// <summary>Layout of one vertex buffer binding.</summary>
@@ -202,6 +218,12 @@ public sealed class GraphicsPipelineDesc
 
     /// <summary>Primitive assembly.</summary>
     public PrimitiveTopology Topology { get; init; }
+
+    /// <summary>
+    /// The largest index value (0xFFFF or 0xFFFFFFFF) ends the current strip or fan and starts a new one. Metal always does this for
+    /// strips, whatever this says. Lists are not affected.
+    /// </summary>
+    public bool PrimitiveRestart { get; init; }
 
     /// <summary>Face culling.</summary>
     public CullMode Cull { get; init; }
@@ -275,6 +297,9 @@ public readonly record struct TextureViewDesc
 
     /// <summary>How the shader sees it.</summary>
     public TextureViewKind Kind { get; init; }
+
+    /// <summary>Rearranges the channels the shader reads. Anything but the identity needs <see cref="GpuCapabilities.TextureSwizzle"/>.</summary>
+    public TextureSwizzle Swizzle { get; init; }
 
     /// <summary>One mip level of a texture.</summary>
     public static TextureViewDesc Mip(uint mip) => new() { BaseMip = mip, MipCount = 1 };
@@ -375,6 +400,9 @@ public readonly record struct ColorAttachment
     /// <summary>Clear alpha.</summary>
     public float ClearA { get; init; }
 
+    /// <summary>The clear value of an integer target; when null, the float values above are converted to integers.</summary>
+    public GpuClearInteger? IntegerClear { get; init; }
+
     /// <summary>A color attachment that clears to the given color and keeps the result.</summary>
     public static ColorAttachment Clear(GpuTexture target, float r, float g, float b, float a) =>
         new() { Target = target, Load = LoadOp.Clear, Store = StoreOp.Store, ClearR = r, ClearG = g, ClearB = b, ClearA = a };
@@ -400,6 +428,15 @@ public readonly record struct DepthAttachment
 
     /// <summary>Depth value to clear to.</summary>
     public float ClearDepth { get; init; }
+
+    /// <summary>What happens to the stencil values at the start of the pass; null does what <see cref="Load"/> does.</summary>
+    public LoadOp? StencilLoad { get; init; }
+
+    /// <summary>What happens to the stencil values at the end of the pass; null does what <see cref="Store"/> does.</summary>
+    public StoreOp? StencilStore { get; init; }
+
+    /// <summary>Stencil value to clear to.</summary>
+    public byte ClearStencil { get; init; }
 }
 
 /// <summary>Where a swapchain draws: the native handles of a window the platform layer created.</summary>
@@ -493,6 +530,12 @@ public sealed class GpuDeviceOptions
 
     /// <summary>Picks the adapter whose name contains this text (case-insensitive) or whose kind is named by it ("software", "discrete", "integrated"). The environment variable ONEGPU_ADAPTER overrides it.</summary>
     public string? Adapter { get; init; }
+
+    /// <summary>
+    /// Asks the driver to keep every shader access to buffers and images inside their bounds, so an index from an untrusted shader cannot
+    /// reach other memory. Costs some speed. <see cref="GpuCapabilities.RobustBufferAccess"/> says whether the device does it.
+    /// </summary>
+    public bool RobustAccess { get; init; }
 
     /// <summary>Application name reported to the driver.</summary>
     public string ApplicationName { get; init; } = "onegpu";
@@ -590,6 +633,33 @@ public readonly record struct GpuCapabilities(
 {
     /// <summary>Whether <c>SetPushConstants</c> works. False on a backend whose shader compiler cannot yet produce push-constant blocks.</summary>
     public bool PushConstants { get; init; } = true;
+
+    /// <summary>The device was created with <see cref="GpuDeviceOptions.RobustAccess"/> and bounds every shader access to buffers.</summary>
+    public bool RobustBufferAccess { get; init; }
+
+    /// <summary>Stencil formats, stencil testing and <see cref="GpuRenderPass.SetStencilReference"/> work.</summary>
+    public bool Stencil { get; init; }
+
+    /// <summary><see cref="BlendFactor.ConstantAlpha"/> and <see cref="BlendFactor.OneMinusConstantAlpha"/> work.</summary>
+    public bool BlendConstantAlpha { get; init; }
+
+    /// <summary>Texture views may rearrange channels (<see cref="TextureViewDesc.Swizzle"/>).</summary>
+    public bool TextureSwizzle { get; init; }
+
+    /// <summary><see cref="PrimitiveTopology.TriangleFan"/> works.</summary>
+    public bool TriangleFans { get; init; }
+
+    /// <summary><see cref="BufferDesc.ZeroInitialize"/> and <see cref="TextureDesc.ZeroInitialize"/> work.</summary>
+    public bool ZeroInitialization { get; init; }
+
+    /// <summary>
+    /// Region copies between textures and buffers, blits, resolves and region reads work (<see cref="GpuCommandEncoder.BlitTexture"/> and
+    /// the calls beside it).
+    /// </summary>
+    public bool TextureRegionCopies { get; init; }
+
+    /// <summary>Occlusion queries work (<see cref="GpuDevice.CreateOcclusionQuerySet"/>).</summary>
+    public bool OcclusionQueries { get; init; }
 
     /// <summary>Compute features and limits: subgroups, 16-bit and 8-bit types, matrix hardware, workgroup and buffer limits.</summary>
     public GpuComputeCapabilities Compute { get; init; } = GpuComputeCapabilities.None;

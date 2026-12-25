@@ -138,7 +138,57 @@ internal static class GpuChecks
     /// <summary>Whether shaders can write a format through a storage binding on every backend; sRGB, packed 11/11/10 float and depth formats cannot.</summary>
     internal static bool CanBeStorage(GpuFormat format) => format is not
         (GpuFormat.Rgba8UnormSrgb or GpuFormat.Bgra8UnormSrgb or GpuFormat.Rg11B10Float
-        or GpuFormat.Depth32Float or GpuFormat.Depth32FloatStencil8 or GpuFormat.Depth16Unorm);
+        or GpuFormat.Depth32Float or GpuFormat.Depth32FloatStencil8 or GpuFormat.Depth16Unorm or GpuFormat.Depth24UnormStencil8
+        or GpuFormat.Stencil8 or GpuFormat.R5G6B5Unorm or GpuFormat.Rgba4Unorm or GpuFormat.Rgb5A1Unorm or GpuFormat.Rgb9E5Float);
+
+    /// <summary>Checks that a box lies inside one mip level and layer of a texture. An empty box is allowed.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The level or layer does not exist, or the box reaches outside it.</exception>
+    internal static void Box(GpuTexture t, in TextureRegion r, string parameter)
+    {
+        if (r.MipLevel >= t.MipLevels || r.Layer >= t.ArrayLayers
+            || (ulong)r.X + r.Width > Math.Max(t.Width >> (int)r.MipLevel, 1u)
+            || (ulong)r.Y + r.Height > Math.Max(t.Height >> (int)r.MipLevel, 1u)
+            || (ulong)r.Z + r.Depth > Math.Max(t.Depth >> (int)r.MipLevel, 1u))
+        {
+            throw new ArgumentOutOfRangeException(parameter, $"the box lies outside mip {r.MipLevel}, layer {r.Layer} of the {t.Width}x{t.Height}x{t.Depth} texture");
+        }
+    }
+
+    /// <summary>Whether two boxes of one texture share a texel.</summary>
+    internal static bool Overlap(in TextureRegion a, in TextureRegion b) =>
+        a.MipLevel == b.MipLevel && a.Layer == b.Layer
+        && a.X < (ulong)b.X + b.Width && b.X < (ulong)a.X + a.Width
+        && a.Y < (ulong)b.Y + b.Height && b.Y < (ulong)a.Y + a.Height
+        && a.Z < (ulong)b.Z + b.Depth && b.Z < (ulong)a.Z + a.Depth;
+
+    /// <summary>
+    /// Checks the buffer side of a region copy and returns the row distance in texels (0 for tight rows). The last row only needs the
+    /// texels of the box, not the whole row distance.
+    /// </summary>
+    internal static uint BufferRows(GpuBuffer buffer, ulong offset, uint bytesPerRow, GpuFormat format, in TextureRegion r)
+    {
+        var texel = GpuDevice.BytesPerTexel(format);
+        var align = FormatTraits.HasDepth(format) || FormatTraits.HasStencil(format) ? Math.Max(texel, 4u) : texel;
+        if (offset % align != 0)
+        {
+            throw new ArgumentException($"the buffer offset {offset} is not a multiple of {align}", nameof(offset));
+        }
+
+        var tight = (ulong)r.Width * texel;
+        if (bytesPerRow != 0 && (bytesPerRow % texel != 0 || bytesPerRow < tight))
+        {
+            throw new ArgumentException($"bytesPerRow {bytesPerRow} must be a multiple of {texel} and hold {tight} bytes", nameof(bytesPerRow));
+        }
+
+        if (r.Width != 0 && r.Height != 0 && r.Depth != 0)
+        {
+            var stride = bytesPerRow == 0 ? tight : bytesPerRow;
+            var bytes = checked(((ulong)r.Height * r.Depth - 1) * stride + tight);
+            Range(buffer.Size, offset, bytes, nameof(offset), "the rows do not fit in the buffer");
+        }
+
+        return bytesPerRow / texel;
+    }
 
     /// <summary>
     /// Checks a copy between a buffer and one mip level and layer of a texture, the same way on every backend and before any driver call: usages
@@ -167,10 +217,10 @@ internal static class GpuChecks
             throw new ArgumentOutOfRangeException(nameof(mip), "mip level or layer out of range");
         }
 
-        if (texture.Format == GpuFormat.Depth32FloatStencil8)
+        if (FormatTraits.HasDepthAndStencil(texture.Format))
         {
             // The two aspects are separate copies on every platform and a buffer holds one layout, so these go through WriteTexture and ReadTexture.
-            throw new GpuUnsupportedException("buffer copies of a Depth32FloatStencil8 texture are not provided (depth and stencil copy as separate aspects); use WriteTexture and ReadTexture", "TextureCopy", "a buffer copy of one aspect", "Depth32FloatStencil8");
+            throw new GpuUnsupportedException($"buffer copies of a {texture.Format} texture are not provided (depth and stencil copy as separate aspects); use WriteTexture and ReadTexture", "TextureCopy", "a buffer copy of one aspect", texture.Format.ToString());
         }
 
         var texel = GpuDevice.BytesPerTexel(texture.Format);

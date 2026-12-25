@@ -256,7 +256,7 @@ public abstract class GpuCommandEncoder
     /// </summary>
     /// <exception cref="ArgumentException">A usage is missing, or the offset is not a multiple of the texel size.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The mip level or layer does not exist, or the level does not fit in the buffer.</exception>
-    /// <exception cref="GpuUnsupportedException">The texture is <see cref="GpuFormat.Depth32FloatStencil8"/> (use <see cref="GpuDevice.WriteTexture(GpuTexture, uint, uint, ReadOnlySpan{byte})"/> and <see cref="GpuDevice.ReadTexture"/>).</exception>
+    /// <exception cref="GpuUnsupportedException">The texture is <see cref="GpuFormat.Depth32FloatStencil8"/> (use <see cref="GpuDevice.WriteTexture(GpuTexture, uint, uint, ReadOnlySpan{byte})"/> and <see cref="GpuDevice.ReadTexture(GpuTexture, uint, uint, Span{byte})"/>).</exception>
     public abstract void CopyBufferToTexture(GpuBuffer source, ulong sourceOffset, GpuTexture destination, uint mipLevel, uint layer);
 
     /// <summary>
@@ -279,6 +279,55 @@ public abstract class GpuCommandEncoder
 
     /// <summary>Fills mip levels 1 and up of every layer (and every slice of a volume) by repeatedly halving level 0 with linear filtering. Not for depth textures.</summary>
     public abstract void GenerateMips(GpuTexture texture);
+
+    /// <summary>
+    /// Copies a box of one level and layer to a position in another texture of the same format and sample count. A texture can be copied to
+    /// itself when the two boxes do not overlap. The source needs <see cref="TextureUsage.CopySource"/> and the destination
+    /// <see cref="TextureUsage.CopyDestination"/>. An empty box does nothing.
+    /// </summary>
+    /// <exception cref="ArgumentException">A usage is missing, the formats or sample counts differ, or the boxes overlap.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A box reaches outside its texture.</exception>
+    /// <exception cref="GpuUnsupportedException">The backend cannot copy texture regions.</exception>
+    public virtual void CopyTextureRegion(GpuTexture source, in TextureRegion sourceRegion, GpuTexture destination, in TextureLocation destinationLocation) => throw NoRegionCopies();
+
+    /// <summary>
+    /// Copies one box into another of any size, filtering and converting the format. Both textures are single-sampled and need the copy
+    /// usages of <see cref="CopyTextureRegion(GpuTexture, in TextureRegion, GpuTexture, in TextureLocation)"/>. Unsigned integer, signed
+    /// integer and other formats only blit to their own kind; depth and stencil need equal formats and <c>Nearest</c>.
+    /// <paramref name="flipX"/> and <paramref name="flipY"/> mirror the image on the way.
+    /// </summary>
+    /// <exception cref="ArgumentException">A usage is missing, a texture is multisampled, the kinds of format differ, or the boxes overlap.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A box reaches outside its texture.</exception>
+    /// <exception cref="GpuUnsupportedException">The device cannot blit these formats, or cannot filter the source linearly.</exception>
+    public virtual void BlitTexture(GpuTexture source, in TextureRegion sourceRegion, GpuTexture destination, in TextureRegion destinationRegion, FilterMode filter, bool flipX, bool flipY) => throw NoRegionCopies();
+
+    /// <summary>Resolves a box of a multisampled color texture into a single-sample texture of the same format.</summary>
+    /// <exception cref="ArgumentException">A usage is missing, the sample counts are wrong, or the formats differ or are depth.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A box reaches outside its texture.</exception>
+    public virtual void ResolveTexture(GpuTexture source, in TextureRegion sourceRegion, GpuTexture destination, in TextureLocation destinationLocation) => throw NoRegionCopies();
+
+    /// <summary>
+    /// Copies a box of a texture into a buffer. Rows are <paramref name="bytesPerRow"/> apart (0 packs them tightly; otherwise a multiple of
+    /// the texel size). Not available for the combined depth and stencil formats. The offset is a multiple of the texel size, and of 4 for depth.
+    /// </summary>
+    /// <exception cref="ArgumentException">A usage is missing, or the offset or row distance is misaligned.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The box reaches outside the texture, or the rows outside the buffer.</exception>
+    public virtual void CopyTextureRegionToBuffer(GpuTexture source, in TextureRegion sourceRegion, GpuBuffer destination, ulong destinationOffset, uint bytesPerRow) => throw NoRegionCopies();
+
+    /// <summary>Copies rows from a buffer into a box of a texture; see <see cref="CopyTextureRegionToBuffer"/> for the layout.</summary>
+    /// <exception cref="ArgumentException">A usage is missing, or the offset or row distance is misaligned.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The box reaches outside the texture, or the rows outside the buffer.</exception>
+    public virtual void CopyBufferToTextureRegion(GpuBuffer source, ulong sourceOffset, uint bytesPerRow, GpuTexture destination, in TextureRegion destinationRegion) => throw NoRegionCopies();
+
+    /// <summary>
+    /// Fills levels <paramref name="baseMip"/> + 1 up to <paramref name="baseMip"/> + <paramref name="mipCount"/> - 1 of every layer by
+    /// halving the level before with linear filtering; other levels keep their contents.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The levels do not exist.</exception>
+    /// <exception cref="GpuUnsupportedException">The format cannot be filtered and blitted.</exception>
+    public virtual void GenerateMips(GpuTexture texture, uint baseMip, uint mipCount) => throw NoRegionCopies();
+
+    static GpuUnsupportedException NoRegionCopies() => new("this backend cannot copy texture regions", nameof(GpuCapabilities.TextureRegionCopies), "texture region copies, blits and resolves");
 
     /// <summary>
     /// Times the render and compute passes begun after this call: pass <c>k</c> (counting from 0) writes its start and end to queries
@@ -353,6 +402,29 @@ public abstract class GpuRenderPass
 
     /// <summary>Draws indexed with arguments read from a buffer (<see cref="DrawIndexedIndirectArgs"/>, 20 bytes each, packed). See <see cref="DrawIndirect"/>.</summary>
     public abstract void DrawIndexedIndirect(GpuBuffer arguments, ulong offset, uint drawCount = 1);
+
+    /// <summary>
+    /// Sets the stencil reference values of front and back faces for the following draws. Both are 0 at the start of a pass. Only the low
+    /// 8 bits count.
+    /// </summary>
+    /// <exception cref="GpuUnsupportedException">The backend has no stencil.</exception>
+    public virtual void SetStencilReference(uint front, uint back) => throw Unsupported("stencil", nameof(GpuCapabilities.Stencil));
+
+    /// <summary>Sets the blend constant for the following draws. It is (0, 0, 0, 0) at the start of a pass.</summary>
+    /// <exception cref="GpuUnsupportedException">The backend has no blend constant.</exception>
+    public virtual void SetBlendConstant(float r, float g, float b, float a) => throw Unsupported("a blend constant", "BlendConstant");
+
+    /// <summary>
+    /// Starts counting passing samples into query <paramref name="index"/>. One query can be open at a time, and it must end inside this
+    /// pass; a question that spans passes uses one query per pass and combines the answers. A query index is used once per pass.
+    /// </summary>
+    /// <exception cref="GpuUnsupportedException">The device has no occlusion queries.</exception>
+    public virtual void BeginOcclusionQuery(GpuOcclusionQuerySet queries, uint index) => throw Unsupported("occlusion queries", nameof(GpuCapabilities.OcclusionQueries));
+
+    /// <summary>Ends the open occlusion query.</summary>
+    public virtual void EndOcclusionQuery() => throw Unsupported("occlusion queries", nameof(GpuCapabilities.OcclusionQueries));
+
+    static GpuUnsupportedException Unsupported(string what, string capability) => new($"this backend has no {what}", capability, what);
 
     /// <summary>Ends the pass.</summary>
     public abstract void EndPass();
