@@ -249,7 +249,9 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
 
             if (c.Load == LoadOp.Clear)
             {
-                Msg.Void(ca, Sel.setClearColor_, new MTLClearColor { Red = c.ClearR, Green = c.ClearG, Blue = c.ClearB, Alpha = c.ClearA });
+                Msg.Void(ca, Sel.setClearColor_, c.IntegerClear is { } integer
+                    ? MetalMap.ClearInteger(t.Format, integer)
+                    : new MTLClearColor { Red = c.ClearR, Green = c.ClearG, Blue = c.ClearB, Alpha = c.ClearA });
             }
         }
 
@@ -259,6 +261,11 @@ internal sealed unsafe class MetalEncoder : GpuCommandEncoder
             if (!MetalMap.IsDepth(t.Format) || (t.Usage & TextureUsage.RenderTarget) == 0)
             {
                 throw new ArgumentException("depth attachment must be a depth texture with TextureUsage.RenderTarget");
+            }
+
+            if (d.StencilLoad is not null || d.StencilStore is not null || d.ClearStencil != 0)
+            {
+                throw new GpuUnsupportedException("the Metal backend does not keep stencil values yet", nameof(GpuCapabilities.Stencil), "stencil");
             }
 
             var da = Msg.Obj(rpd, Sel.depthAttachment);

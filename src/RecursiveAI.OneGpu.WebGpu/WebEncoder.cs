@@ -166,6 +166,19 @@ internal sealed class WebEncoder : GpuCommandEncoder
         }
 
         _passOpen = true;
+        foreach (var c in colors)
+        {
+            if (c.IntegerClear is not null)
+            {
+                throw new GpuUnsupportedException("the browser backend has no integer clear values");
+            }
+        }
+
+        if (depth is { StencilLoad: not null } or { StencilStore: not null } or { ClearStencil: not 0 })
+        {
+            throw new GpuUnsupportedException("the browser backend has no stencil attachment options", nameof(GpuCapabilities.Stencil), "stencil");
+        }
+
         _s.U(Op.BeginRenderPass).U((uint)colors.Length);
         foreach (var c in colors)
         {

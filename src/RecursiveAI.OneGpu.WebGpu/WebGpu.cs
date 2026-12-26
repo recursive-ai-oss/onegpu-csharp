@@ -163,6 +163,8 @@ public static class WebGpu
             MaxResourceArrayCount: 1)
         {
             Compute = compute,
+            // WebGPU creates every resource zeroed.
+            ZeroInitialization = true,
         };
         var uniformAlignment = Limit("minUniformBufferOffsetAlignment");
         return new WebGpuDevice(info, caps, r.GetProperty("ctx").GetInt32(), uniformAlignment == 0 ? 256 : uniformAlignment);

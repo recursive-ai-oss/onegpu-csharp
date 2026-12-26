@@ -176,8 +176,51 @@ internal static class Validate
         return dynamic;
     }
 
+    /// <summary>Refuses the fixed-function state the browser backend does not carry over.</summary>
+    public static void Pipeline(GraphicsPipelineDesc desc)
+    {
+        ArgumentNullException.ThrowIfNull(desc);
+        if (desc.Topology > PrimitiveTopology.PointList)
+        {
+            throw Missing($"{desc.Topology} primitives");
+        }
+
+        if (desc.DepthStencil?.Stencil is not null)
+        {
+            throw Missing("stencil testing");
+        }
+
+        foreach (var t in desc.ColorTargets)
+        {
+            if (t.Blend is { } b && (Max(b.Color) > BlendFactor.OneMinusDestinationAlpha || Max(b.Alpha) > BlendFactor.OneMinusDestinationAlpha))
+            {
+                throw Missing("these blend factors");
+            }
+        }
+
+        foreach (var buffer in desc.VertexBuffers)
+        {
+            foreach (var a in buffer.Attributes.Span)
+            {
+                if (a.Format > VertexFormat.UNorm16x4)
+                {
+                    throw Missing($"{a.Format} vertex attributes");
+                }
+            }
+        }
+
+        static BlendFactor Max(BlendComponent c) => c.Source > c.Destination ? c.Source : c.Destination;
+    }
+
+    static GpuUnsupportedException Missing(string what) => new($"the browser backend has no {what}");
+
     public static void View(GpuTexture t, in TextureViewDesc d)
     {
+        if (d.Swizzle != default)
+        {
+            throw Missing("texture view swizzles");
+        }
+
         var levels = d.MipCount == 0 ? t.MipLevels - Math.Min(d.BaseMip, t.MipLevels) : d.MipCount;
         var layers = t.Dimension == TextureDimension.D3 ? 1u : d.LayerCount == 0 ? t.ArrayLayers - Math.Min(d.BaseLayer, t.ArrayLayers) : d.LayerCount;
         if (d.BaseMip + levels > t.MipLevels || d.BaseLayer + layers > t.ArrayLayers || levels == 0 || layers == 0)

@@ -6,12 +6,20 @@ namespace RecursiveAI.OneGpu.Metal;
 internal sealed unsafe partial class MetalDevice
 {
     /// <inheritdoc />
+    public override bool SupportsVertexFormat(VertexFormat format) =>
+        Enum.IsDefined(format) && !format.ToString().Contains("Scaled", StringComparison.Ordinal);
+
     public override GpuBuffer CreateBuffer(in BufferDesc desc)
     {
         ThrowIfLost();
         if (desc.Size == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "buffer size must be greater than zero");
+        }
+
+        if (desc.ZeroInitialize)
+        {
+            throw new GpuUnsupportedException("the Metal backend does not zero new resources yet", nameof(GpuCapabilities.ZeroInitialization), "zero-initialized resources");
         }
 
         if (desc.Usage == BufferUsage.None)
@@ -45,6 +53,16 @@ internal sealed unsafe partial class MetalDevice
     public override GpuTexture CreateTexture(in TextureDesc desc)
     {
         ThrowIfLost();
+        if (desc.ZeroInitialize)
+        {
+            throw new GpuUnsupportedException("the Metal backend does not zero new resources yet", nameof(GpuCapabilities.ZeroInitialization), "zero-initialized resources");
+        }
+
+        if (desc.Format is GpuFormat.Depth24UnormStencil8 or GpuFormat.Stencil8)
+        {
+            throw new GpuUnsupportedException($"the Metal backend has no {desc.Format} textures; use Depth32FloatStencil8", "TextureFormat", desc.Format.ToString(), "not offered");
+        }
+
         if (desc.Width == 0 || desc.Height == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(desc), "texture size must be greater than zero");
@@ -464,6 +482,7 @@ internal sealed unsafe partial class MetalDevice
     public override GpuGraphicsPipeline CreateGraphicsPipeline(GraphicsPipelineDesc desc)
     {
         ThrowIfLost();
+        MetalMap.CheckSupported(desc);
         var layout = MetalChecks.Use<MetalPipelineLayout>(this, desc.Layout, nameof(desc));
         var vs = MetalChecks.Use<MetalShader>(this, desc.Vertex, nameof(desc));
         if (vs.Stage != ShaderStage.Vertex)

@@ -584,6 +584,35 @@ public sealed class DrawingTests
     }
 
     [Fact]
+    public void DepthStencilRegionsVolumesAndCubeFaces()
+    {
+        using var k = new Kit();
+        var format = GpuFormat.Depth32FloatStencil8;
+        var from = k.Target(format);
+        var to = k.Target(format);
+        k.Run(e => e.BeginRenderPass([], new DepthAttachment { Target = from, Load = LoadOp.Clear, ClearDepth = 0.25f, ClearStencil = 7 }).EndPass());
+        k.Run(e => e.CopyTextureRegion(from, TextureRegion.Rect(0, 0, 2, 2, 4, 4), to, new TextureLocation(0, 0, 0, 0)));
+        var texel = new byte[2 * 8];
+        k.D.ReadTexture(to, TextureRegion.Rect(0, 0, 3, 0, 2, 1), texel);
+        Assert.Equal(0.25f, MemoryMarshal.Read<float>(texel));
+        Assert.Equal(7, texel[4]);
+        Assert.Equal(0f, MemoryMarshal.Read<float>(texel.AsSpan(8)));
+        Assert.Equal(0, texel[12]);
+
+        var usage = TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyDestination;
+        var volume = k.Own(k.D.CreateTexture(new TextureDesc(4, 4, GpuFormat.Rgba8Unorm, usage) { Dimension = TextureDimension.D3, Depth = 4, ZeroInitialize = true }));
+        var cube = k.Own(k.D.CreateTexture(new TextureDesc(4, 4, GpuFormat.Rgba8Unorm, usage) { Dimension = TextureDimension.Cube, ArrayLayers = 6, ZeroInitialize = true }));
+        k.D.WriteTexture(volume, new TextureRegion(0, 0, 1, 1, 2, 1, 1), [1, 2, 3, 4]);
+        k.Run(e => e.CopyTextureRegion(volume, new TextureRegion(0, 0, 1, 1, 2, 1, 1), cube, new TextureLocation(0, 5, 3, 3)));
+        var one = new byte[4];
+        k.D.ReadTexture(cube, new TextureRegion(0, 5, 3, 3, 0, 1, 1), one);
+        Assert.Equal([1, 2, 3, 4], one);
+        k.Run(e => e.CopyTextureRegion(cube, new TextureRegion(0, 5, 3, 3, 0, 1, 1), volume, new TextureLocation(0, 0, 0, 0, 3)));
+        k.D.ReadTexture(volume, new TextureRegion(0, 0, 0, 0, 3, 1, 1), one);
+        Assert.Equal([1, 2, 3, 4], one);
+    }
+
+    [Fact]
     public void OcclusionQueriesAnswerWhetherSamplesPassed()
     {
         using var k = new Kit();

@@ -177,6 +177,10 @@ internal sealed class WebGpuDevice : GpuDevice
     {
         ThrowIfLost();
         Validate.TextureDesc(desc, _caps);
+        if (desc.Format > GpuFormat.Depth16Unorm)
+        {
+            throw new GpuUnsupportedException($"the browser backend has no {desc.Format} textures", "TextureFormat", desc.Format.ToString(), "not offered");
+        }
 
         var id = NextId();
         var layersOrDepth = desc.Dimension == TextureDimension.D3 ? desc.Depth : desc.ArrayLayers;
@@ -328,6 +332,7 @@ internal sealed class WebGpuDevice : GpuDevice
     /// <inheritdoc />
     public override GpuGraphicsPipeline CreateGraphicsPipeline(GraphicsPipelineDesc desc)
     {
+        Validate.Pipeline(desc);
         ThrowIfLost();
         ArgumentNullException.ThrowIfNull(desc);
         var id = NextId();

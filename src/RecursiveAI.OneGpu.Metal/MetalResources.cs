@@ -92,6 +92,11 @@ internal sealed class MetalTexture : GpuTexture
             return Handle;
         }
 
+        if (d.Swizzle != default)
+        {
+            throw new GpuUnsupportedException("the Metal backend does not swizzle texture views yet", nameof(GpuCapabilities.TextureSwizzle), "texture view swizzles");
+        }
+
         foreach (var v in _views)
         {
             if (v.Desc == d)

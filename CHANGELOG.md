@@ -4,6 +4,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Drawing: stencil testing with per-face operations, masks and references; `Depth24UnormStencil8` and `Stencil8` where a device has them;
+  blend constants and the remaining blend factors; triangle fans, line strips and primitive restart; 8 and 16-bit, three-component and
+  packed 10/10/10/2 vertex formats; the integer, signed normalized and packed texture formats of OpenGL ES 3.0 with a per-format
+  capability query; channel swizzles on texture views.
+- Region copies, scaled blits, resolves, region reads, buffer copies with a row distance, mip generation over a range of levels and
+  occlusion queries.
+- `ZeroInitialize` on buffer and texture descriptions, and `GpuDeviceOptions.RobustAccess` for shaders you did not write.
+- These are Vulkan features. Metal takes the new texture and vertex formats, line strips and integer clears; Metal and the browser refuse the
+  rest with `GpuUnsupportedException`.
+
 ### Fixed
 
 - `GpuBackends.IsAvailable` and `VulkanGpu.IsAvailable` were true on a machine with a Vulkan loader and no driver that could be used, where `CreateDevice` then failed. They are now true only when `CreateDevice` with default options would find an adapter. The first call makes a Vulkan instance, so it takes as long as the drivers take to load, and keeps it for the life of the process; the first device made afterwards takes less time, and later calls are cheap.
