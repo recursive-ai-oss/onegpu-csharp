@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A test app for Android phones and emulators: it creates a device, computes, draws, reads back and shows a triangle on screen.
+       Needs the .NET android workload, an Android SDK and a JDK, so it is not part of the solution. Build with -r android-arm64 or
+       android-x64, start it, and read the report with `adb logcat -s onegpu`. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>ai.recursive.onegpu.probe</ApplicationId>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <UseMonoRuntime Condition="'$(UseMonoRuntime)' == ''">false</UseMonoRuntime>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);XA1040</MSBuildWarningsAsMessages>
+    <NoWarn>$(NoWarn);CA1001;CA1822</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="RecursiveAI.OneShader.Build" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/RecursiveAI.OneGpu.Backends/RecursiveAI.OneGpu.Backends.csproj" />
+  </ItemGroup>
+
+</Project>
